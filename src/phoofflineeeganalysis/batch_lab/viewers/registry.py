@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Type
 
 from phoofflineeeganalysis.batch_lab.viewers.base import ResultViewerBase
+from phoofflineeeganalysis.batch_lab.viewers.cognitive_spectral import CognitiveSpectralBatchViewer
 from phoofflineeeganalysis.batch_lab.viewers.eeg_manifold import EEGManifoldBatchViewer
 
 _REGISTRY: Dict[str, Type[ResultViewerBase]] = {}
@@ -29,6 +30,8 @@ def registered_node_ids() -> List[str]:
 def ensure_default_viewers() -> None:
     if "eeg_manifold" not in _REGISTRY:
         register_viewer(EEGManifoldBatchViewer)
+    if "cognitive_spectral" not in _REGISTRY:
+        register_viewer(CognitiveSpectralBatchViewer)
 
 
 # Register built-ins on import

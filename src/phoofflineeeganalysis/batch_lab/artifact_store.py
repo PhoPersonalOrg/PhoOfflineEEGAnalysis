@@ -32,6 +32,17 @@ def default_node_cache_root(paths: Optional[AppPaths] = None) -> Path:
     return _resolved_pickled(paths).joinpath("computation_cache", "node_cache")
 
 
+_COGNITIVE_SPECTRAL_ARRAY_KEYS = (
+    "aperiodic_exponent",
+    "aperiodic_offset",
+    "iaf_hz",
+    "alpha_power",
+    "beta_power",
+    "alpha_beta_ratio",
+    "posterior_alpha_suppression_db",
+)
+
+
 class BatchArtifactStore:
     """Filesystem store for cache-addressed batch results (``.npz`` + sidecar meta JSON)."""
 
@@ -84,11 +95,14 @@ class BatchArtifactStore:
             meta["config_dict"] = dict(result["config_dict"])
         if "n_windows" in result:
             meta["n_windows"] = int(result["n_windows"])
+        for ck in _COGNITIVE_SPECTRAL_ARRAY_KEYS:
+            if ck in result:
+                arrays[ck] = np.asarray(result[ck], dtype=float)
 
         # Generic: stash JSON-serializable leftovers under meta["scalars"]
         scalars: Dict[str, Any] = {}
         for k, v in result.items():
-            if k in ("times", "embedding", "component_names", "config_dict"):
+            if k in ("times", "embedding", "component_names", "config_dict", *_COGNITIVE_SPECTRAL_ARRAY_KEYS):
                 continue
             if isinstance(v, (int, float, str, bool, type(None))):
                 scalars[k] = v
@@ -113,6 +127,9 @@ class BatchArtifactStore:
             out["times"] = np.asarray(data["times"], dtype=float)
         if "embedding" in data.files:
             out["embedding"] = np.asarray(data["embedding"], dtype=float)
+        for ck in _COGNITIVE_SPECTRAL_ARRAY_KEYS:
+            if ck in data.files:
+                out[ck] = np.asarray(data[ck], dtype=float)
         if "component_names" in data.files:
             out["component_names"] = [str(x) for x in data["component_names"].tolist()]
         meta_p = self.meta_path(node_id, cache_key_hex)

@@ -24,6 +24,7 @@ from phoofflineeeganalysis.offline_data_manager.service import OfflineDataManage
 def test_recipe_effective_goals_defaults_and_extras() -> None:
     goals0 = effective_goals(None)
     assert goals0 == default_required_goals()
+    assert "cognitive_spectral" in goals0
     assert "partial" in SESSION_STATUSES
 
     extras = list(optional_registered_goals())

@@ -34,6 +34,7 @@ FOCUS_METRICS = [
 	"alpha_rel", "beta_rel", "theta_rel", "delta_rel",
 	"alpha_theta_ratio", "beta_alpha_ratio", "dominant_freq_hz",
 	"total_power_1.0_to_40.0_hz",
+	"cog_session_iaf_hz", "cog_aperiodic_exponent_mean", "cog_alpha_beta_ratio_mean", "cog_alpha_suppression_mean_db",
 ]
 EARLY_END_S = 30 * 60.0
 MIN_SESSION_S_FOR_SPLIT = 45 * 60.0

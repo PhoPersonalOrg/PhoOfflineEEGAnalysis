@@ -61,6 +61,8 @@ def test_batch_lab_context_snapshot_and_selection(tmp_path: Path) -> None:
 def test_viewer_registry_has_eeg_manifold() -> None:
     assert "eeg_manifold" in registered_node_ids()
     assert get_viewer_class("eeg_manifold") is not None
+    assert "cognitive_spectral" in registered_node_ids()
+    assert get_viewer_class("cognitive_spectral") is not None
 
 
 def test_day_detail_batch_lab_button(tmp_path: Path, monkeypatch) -> None:

@@ -706,8 +706,35 @@ class SpectogramPlottingHelper:
 			duration_s = float("nan")
 		sfreq = float(a_raw.info.get("sfreq", float("nan")))
 		n_channels = len(a_raw.info.get("ch_names", []))
+		def _cognitive_spectral_summary_scalars(cog_result) -> Dict[str, float]:
+			out: Dict[str, float] = {"cog_n_windows": float("nan"), "cog_session_iaf_hz": float("nan"), "cog_aperiodic_exponent_mean": float("nan"), "cog_aperiodic_exponent_std": float("nan"), "cog_alpha_beta_ratio_mean": float("nan"), "cog_alpha_suppression_mean_db": float("nan")}
+			if not isinstance(cog_result, dict):
+				return out
+			try:
+				exp = np.asarray(cog_result.get("aperiodic_exponent"), dtype=float)
+				ratio = np.asarray(cog_result.get("alpha_beta_ratio"), dtype=float)
+				sup = np.asarray(cog_result.get("posterior_alpha_suppression_db"), dtype=float)
+				out["cog_n_windows"] = float(cog_result.get("n_windows", exp.size))
+				siaf = cog_result.get("session_iaf_hz")
+				if siaf is not None and np.isfinite(float(siaf)):
+					out["cog_session_iaf_hz"] = float(siaf)
+				fe = exp[np.isfinite(exp)]
+				if fe.size:
+					out["cog_aperiodic_exponent_mean"] = float(np.mean(fe))
+					out["cog_aperiodic_exponent_std"] = float(np.std(fe))
+				fr = ratio[np.isfinite(ratio)]
+				if fr.size:
+					out["cog_alpha_beta_ratio_mean"] = float(np.mean(fr))
+				fs = sup[np.isfinite(sup)]
+				if fs.size:
+					out["cog_alpha_suppression_mean_db"] = float(np.mean(fs))
+			except Exception:
+				return out
+			return out
+
 		manifold_scalars = _manifold_summary_scalars(a_result.get("eeg_manifold"))
-		return {"session_idx": idx, "xdf_filename": xdf_filename, "meas_date": meas_date_str, "duration_s": duration_s, "sfreq_hz": sfreq, "n_channels": n_channels, f"total_power_{freq_min:.1f}_to_{freq_max:.1f}_hz": total_power, "delta_power": delta_power, "theta_power": theta_power, "alpha_power": alpha_power, "beta_power": beta_power, "delta_rel": _safe_div(delta_power, total_power), "theta_rel": _safe_div(theta_power, total_power), "alpha_rel": _safe_div(alpha_power, total_power), "beta_rel": _safe_div(beta_power, total_power), "alpha_theta_ratio": _safe_div(alpha_power, theta_power), "beta_alpha_ratio": _safe_div(beta_power, alpha_power), "dominant_freq_hz": dominant_freq_hz, **manifold_scalars}
+		cog_scalars = _cognitive_spectral_summary_scalars(a_result.get("cognitive_spectral"))
+		return {"session_idx": idx, "xdf_filename": xdf_filename, "meas_date": meas_date_str, "duration_s": duration_s, "sfreq_hz": sfreq, "n_channels": n_channels, f"total_power_{freq_min:.1f}_to_{freq_max:.1f}_hz": total_power, "delta_power": delta_power, "theta_power": theta_power, "alpha_power": alpha_power, "beta_power": beta_power, "delta_rel": _safe_div(delta_power, total_power), "theta_rel": _safe_div(theta_power, total_power), "alpha_rel": _safe_div(alpha_power, total_power), "beta_rel": _safe_div(beta_power, total_power), "alpha_theta_ratio": _safe_div(alpha_power, theta_power), "beta_alpha_ratio": _safe_div(beta_power, alpha_power), "dominant_freq_hz": dominant_freq_hz, **manifold_scalars, **cog_scalars}
 
 
 	@classmethod
@@ -1352,6 +1379,32 @@ class SpectogramPlottingHelper:
 				return out
 			return out
 
+		def _cognitive_spectral_summary_scalars(cog_result) -> Dict[str, float]:
+			out: Dict[str, float] = {"cog_n_windows": float("nan"), "cog_session_iaf_hz": float("nan"), "cog_aperiodic_exponent_mean": float("nan"), "cog_aperiodic_exponent_std": float("nan"), "cog_alpha_beta_ratio_mean": float("nan"), "cog_alpha_suppression_mean_db": float("nan")}
+			if not isinstance(cog_result, dict):
+				return out
+			try:
+				exp = np.asarray(cog_result.get("aperiodic_exponent"), dtype=float)
+				ratio = np.asarray(cog_result.get("alpha_beta_ratio"), dtype=float)
+				sup = np.asarray(cog_result.get("posterior_alpha_suppression_db"), dtype=float)
+				out["cog_n_windows"] = float(cog_result.get("n_windows", exp.size))
+				siaf = cog_result.get("session_iaf_hz")
+				if siaf is not None and np.isfinite(float(siaf)):
+					out["cog_session_iaf_hz"] = float(siaf)
+				fe = exp[np.isfinite(exp)]
+				if fe.size:
+					out["cog_aperiodic_exponent_mean"] = float(np.mean(fe))
+					out["cog_aperiodic_exponent_std"] = float(np.std(fe))
+				fr = ratio[np.isfinite(ratio)]
+				if fr.size:
+					out["cog_alpha_beta_ratio_mean"] = float(np.mean(fr))
+				fs = sup[np.isfinite(sup)]
+				if fs.size:
+					out["cog_alpha_suppression_mean_db"] = float(np.mean(fs))
+			except Exception:
+				return out
+			return out
+
 		for idx, (a_raw, a_result) in enumerate(zip(active_only_out_eeg_raws, results)):
 			if a_result is None:
 				continue
@@ -1422,6 +1475,7 @@ class SpectogramPlottingHelper:
 			n_channels = len(a_raw.info.get("ch_names", []))
 			xdf_filename = dataset_to_filename.get(idx, None)
 			manifold_scalars = _manifold_summary_scalars(a_result.get("eeg_manifold"))
+			cog_scalars = _cognitive_spectral_summary_scalars(a_result.get("cognitive_spectral"))
 
 			rows.append(
 				{
@@ -1444,6 +1498,7 @@ class SpectogramPlottingHelper:
 					"beta_alpha_ratio": beta_alpha_ratio,
 					"dominant_freq_hz": dominant_freq_hz,
 					**manifold_scalars,
+					**cog_scalars,
 				}
 			)
 		## END for idx, (a_raw, a_result) in enumerate(zip(active_only_out_eeg_raws, results))...
