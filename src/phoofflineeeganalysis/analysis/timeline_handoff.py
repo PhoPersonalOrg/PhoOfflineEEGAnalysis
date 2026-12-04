@@ -138,6 +138,7 @@ def normalize_session_handoff_items(sessions: Sequence[Union[str, Path, Dict[str
             duration_sec = item.get("duration_sec")
             status = item.get("status")
             prefer_cached = item.get("prefer_cached_spectrograms")
+            prefer_cached_bundles = item.get("prefer_cached_bundles")
         else:
             raw_path = item
             start = None
@@ -145,6 +146,7 @@ def normalize_session_handoff_items(sessions: Sequence[Union[str, Path, Dict[str
             duration_sec = None
             status = None
             prefer_cached = None
+            prefer_cached_bundles = None
 
         path = Path(str(raw_path))
         if not path.exists():
@@ -165,11 +167,13 @@ def normalize_session_handoff_items(sessions: Sequence[Union[str, Path, Dict[str
                 end_val = None
 
         eff_prefer_cached = _prefer_cached_from_status(status, prefer_cached)
+        eff_prefer_bundles = True if prefer_cached_bundles is None else bool(prefer_cached_bundles)
         normalized.append({
             "xdf_path": str(resolved),
             "start": _to_handoff_time(start),
             "end": _to_handoff_time(end_val),
             "prefer_cached_spectrograms": eff_prefer_cached,
+            "prefer_cached_bundles": eff_prefer_bundles,
             "status": status,
         })
     ## END for item in sessions...
@@ -216,15 +220,17 @@ def try_send_show_sessions(sessions: Sequence[Union[str, Path, Dict[str, Any]]],
                 continue
             st = item.get("status")
             pc = _prefer_cached_from_status(st, item.get("prefer_cached_spectrograms"))
+            pcb = item.get("prefer_cached_bundles")
             serialized.append({
                 "xdf_path": str(Path(str(raw_p))),
                 "start": _to_handoff_time(item.get("start", item.get("recording_datetime"))),
                 "end": _to_handoff_time(item.get("end")),
                 "prefer_cached_spectrograms": pc,
+                "prefer_cached_bundles": True if pcb is None else bool(pcb),
                 "status": st,
             })
         else:
-            serialized.append({"xdf_path": str(Path(item)), "prefer_cached_spectrograms": True})
+            serialized.append({"xdf_path": str(Path(item)), "prefer_cached_spectrograms": True, "prefer_cached_bundles": True})
     ## END for item in sessions...
 
     if not serialized:
@@ -233,7 +239,7 @@ def try_send_show_sessions(sessions: Sequence[Union[str, Path, Dict[str, Any]]],
     return _send_local_socket_payload(payload, server_name=server_name, timeout_ms=timeout_ms)
 
 
-def try_send_show_session(xdf_path: Union[str, Path], start: Any = None, end: Any = None, prefer_cached_spectrograms: Optional[bool] = None, status: Optional[str] = None, timeout_ms: int = 1500, *, mode: str = "append", server_name: str = OFFLINE_TIMELINE_SERVER_NAME) -> Tuple[bool, Optional[bool]]:
+def try_send_show_session(xdf_path: Union[str, Path], start: Any = None, end: Any = None, prefer_cached_spectrograms: Optional[bool] = None, status: Optional[str] = None, timeout_ms: int = 1500, *, mode: str = "append", prefer_cached_bundles: Optional[bool] = None, server_name: str = OFFLINE_TIMELINE_SERVER_NAME) -> Tuple[bool, Optional[bool]]:
     """Attempt show_session against a running offline timeline.
 
     Returns ``(connected, ok)``:
@@ -247,6 +253,7 @@ def try_send_show_session(xdf_path: Union[str, Path], start: Any = None, end: An
         "start": _to_handoff_time(start),
         "end": _to_handoff_time(end),
         "prefer_cached_spectrograms": prefer_cached,
+        "prefer_cached_bundles": True if prefer_cached_bundles is None else bool(prefer_cached_bundles),
         "status": status,
         "mode": str(mode or "append").strip().lower(),
     }
@@ -269,15 +276,17 @@ def spawn_offline_timeline_sessions(sessions: Sequence[Union[str, Path, Dict[str
             if not raw_p:
                 continue
             st = s.get("status")
+            pcb = s.get("prefer_cached_bundles")
             items.append({
                 "xdf_path": str(Path(str(raw_p))),
                 "start": _to_handoff_time(s.get("start", s.get("recording_datetime"))),
                 "end": _to_handoff_time(s.get("end")),
                 "prefer_cached_spectrograms": _prefer_cached_from_status(st, s.get("prefer_cached_spectrograms")),
+                "prefer_cached_bundles": True if pcb is None else bool(pcb),
                 "status": st,
             })
         else:
-            items.append({"xdf_path": str(Path(s)), "start": None, "end": None, "prefer_cached_spectrograms": True, "status": None})
+            items.append({"xdf_path": str(Path(s)), "start": None, "end": None, "prefer_cached_spectrograms": True, "prefer_cached_bundles": True, "status": None})
     ## END for s in sessions...
 
     if not items:
@@ -300,6 +309,8 @@ def spawn_offline_timeline_sessions(sessions: Sequence[Union[str, Path, Dict[str
             cmd.extend(["--session-status", str(items[0]["status"])])
     if any(bool(item.get("prefer_cached_spectrograms")) for item in items):
         cmd.append("--prefer-cached-spectrograms")
+    if any(not bool(item.get("prefer_cached_bundles", True)) for item in items):
+        cmd.append("--no-cached-bundles")
 
     clean_env = _build_clean_child_env(pyphotimeline_root=root, python_exe=python_exe)
     _LAST_SPAWN_MONOTONIC = time.monotonic()
@@ -339,7 +350,7 @@ def open_sessions_in_timeline(sessions: Sequence[Union[str, Path, Dict[str, Any]
     return "spawned"
 
 
-def open_session_in_timeline(xdf_path: Union[str, Path], start: Any = None, end: Any = None, duration_sec: Optional[float] = None, prefer_cached_spectrograms: Optional[bool] = None, status: Optional[str] = None, connect_attempts: int = 3, retry_delay_s: float = 0.15, *, mode: str = "append", server_name: str = OFFLINE_TIMELINE_SERVER_NAME) -> str:
+def open_session_in_timeline(xdf_path: Union[str, Path], start: Any = None, end: Any = None, duration_sec: Optional[float] = None, prefer_cached_spectrograms: Optional[bool] = None, status: Optional[str] = None, connect_attempts: int = 3, retry_delay_s: float = 0.15, *, mode: str = "append", prefer_cached_bundles: Optional[bool] = None, server_name: str = OFFLINE_TIMELINE_SERVER_NAME) -> str:
     """Show *xdf_path* in offline timeline (IPC zoom/append, or cold-start).
 
     Returns a short status string: ``ipc``, ``spawned``, or ``ipc_error``.
@@ -352,6 +363,7 @@ def open_session_in_timeline(xdf_path: Union[str, Path], start: Any = None, end:
             "end": end,
             "duration_sec": duration_sec,
             "prefer_cached_spectrograms": prefer_cached_spectrograms,
+            "prefer_cached_bundles": prefer_cached_bundles,
             "status": status,
         }],
         mode=mode,

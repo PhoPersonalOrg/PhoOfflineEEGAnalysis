@@ -393,7 +393,13 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             n = len(records)
             desc = (records[0].get("filename") or "session.xdf") if n == 1 else f"{n} EEG sessions"
             any_cached = any(str(r.get("status") or "").lower() in ("computed", "exported") for r in records)
-            cache_note = " (prefer cached spectrograms)" if any_cached else ""
+            skip_bundles = any(r.get("prefer_cached_bundles") is False for r in records)
+            notes: List[str] = []
+            if skip_bundles:
+                notes.append("no pyramid bundles")
+            elif any_cached:
+                notes.append("prefer cached spectrograms")
+            cache_note = f" ({'; '.join(notes)})" if notes else ""
             verb = "Replaced running timeline with" if str(mode).lower() == "replace" else "Merged/focused in running timeline:"
             if result == "ipc":
                 self.statusBar().showMessage(f"{verb} {desc}{cache_note}", 5000)

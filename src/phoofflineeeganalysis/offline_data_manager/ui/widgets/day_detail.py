@@ -276,7 +276,7 @@ class DayDetailPanel(QFrame):
 
         self.btn_open_day_timeline = QPushButton("Open Day", self)
         self.btn_open_day_timeline.setEnabled(False)
-        self.btn_open_day_timeline.setToolTip("LMB: Add/merge all EEG sessions from the selected day(s) into pyPhoTimeline\nShift+LMB: Replace timeline with all EEG sessions from the selected day(s)")
+        self.btn_open_day_timeline.setToolTip("LMB: Add/merge all EEG sessions from the selected day(s) into pyPhoTimeline\nShift+LMB: Replace timeline with all EEG sessions from the selected day(s)\nAlt+LMB: Skip pyramid bundles (load raw XDF / MNE raws)")
         self.btn_open_day_timeline.clicked.connect(self._on_open_day_timeline_clicked)
         sec_row.addWidget(self.btn_open_day_timeline)
         root.addLayout(sec_row)
@@ -294,7 +294,7 @@ class DayDetailPanel(QFrame):
         self.btn_open_timeline = QPushButton("Open in Timeline", self)
         self.btn_open_timeline.setObjectName("PrimaryButton")
         self.btn_open_timeline.setEnabled(False)
-        self.btn_open_timeline.setToolTip("LMB: Add/merge selected EEG session(s) (or all in selected day(s) if none selected) into pyPhoTimeline\nShift+LMB: Replace running timeline with selection")
+        self.btn_open_timeline.setToolTip("LMB: Add/merge selected EEG session(s) (or all in selected day(s) if none selected) into pyPhoTimeline\nShift+LMB: Replace running timeline with selection\nAlt+LMB: Skip pyramid bundles (load raw XDF / MNE raws)")
         self.btn_open_timeline.clicked.connect(self._on_open_timeline_clicked)
         cta_row.addWidget(self.btn_open_timeline, stretch=1)
 
@@ -423,11 +423,24 @@ class DayDetailPanel(QFrame):
         return []
 
 
-    def _emit_open_sessions(self, records: List[Dict[str, Any]], mode: str = "append") -> None:
+    def _timeline_open_modifiers(self) -> Tuple[str, bool]:
+        """Return ``(mode, prefer_cached_bundles)`` from current keyboard modifiers.
+
+        Shift → replace mode; Alt → skip pyramid ``timeline_bundle.h5`` hydration.
+        """
+        mods = QApplication.keyboardModifiers()
+        mode = "replace" if bool(mods & Qt.ShiftModifier) else "append"
+        prefer_cached_bundles = not bool(mods & Qt.AltModifier)
+        return mode, prefer_cached_bundles
+
+
+    def _emit_open_sessions(self, records: List[Dict[str, Any]], mode: str = "append", *, prefer_cached_bundles: Optional[bool] = None) -> None:
         eeg_recs = [r for r in records if isinstance(r, dict) and r.get("kind") == "session"]
         if not eeg_recs:
             return
         mode_norm = "replace" if str(mode).lower() == "replace" else "append"
+        if prefer_cached_bundles is not None:
+            eeg_recs = [{**r, "prefer_cached_bundles": bool(prefer_cached_bundles)} for r in eeg_recs]
         if self.receivers(self.openSessionsInTimelineRequested) > 0:
             self.openSessionsInTimelineRequested.emit(eeg_recs, mode_norm)
         elif len(eeg_recs) == 1:
@@ -543,20 +556,20 @@ class DayDetailPanel(QFrame):
         day_eeg = self.day_eeg_records()
         if not day_eeg:
             return
-        mode = "replace" if bool(QApplication.keyboardModifiers() & Qt.ShiftModifier) else "append"
-        self._emit_open_sessions(day_eeg, mode=mode)
+        mode, prefer_cached_bundles = self._timeline_open_modifiers()
+        self._emit_open_sessions(day_eeg, mode=mode, prefer_cached_bundles=prefer_cached_bundles)
 
 
     def _on_open_timeline_clicked(self) -> None:
-        mode = "replace" if bool(QApplication.keyboardModifiers() & Qt.ShiftModifier) else "append"
+        mode, prefer_cached_bundles = self._timeline_open_modifiers()
         sel_eeg = self.selected_eeg_records()
         if sel_eeg:
-            self._emit_open_sessions(sel_eeg, mode=mode)
+            self._emit_open_sessions(sel_eeg, mode=mode, prefer_cached_bundles=prefer_cached_bundles)
             return
         if not self.selected_records():
             day_eeg = self.day_eeg_records()
             if day_eeg:
-                self._emit_open_sessions(day_eeg, mode=mode)
+                self._emit_open_sessions(day_eeg, mode=mode, prefer_cached_bundles=prefer_cached_bundles)
 
 
     def _on_item_double_clicked(self, item: QListWidgetItem) -> None:

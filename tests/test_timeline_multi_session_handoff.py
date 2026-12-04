@@ -99,6 +99,24 @@ def test_day_detail_multi_select_and_open_all_day(tmp_path: Path, monkeypatch) -
     assert len(captured_calls[1][0]) == 2
     assert captured_calls[1][1] == "replace"
 
+    # 2b) Alt+Click stamps prefer_cached_bundles=False (skip pyramid stores)
+    captured_kw: list[dict] = []
+
+    def _fake_open_sessions_kw(records_or_paths, *, mode: str = "append", **_kw) -> str:
+        names = [r.get("filename") if isinstance(r, dict) else Path(str(r)).name for r in records_or_paths]
+        flags = [r.get("prefer_cached_bundles") if isinstance(r, dict) else None for r in records_or_paths]
+        captured_calls.append((names, mode))
+        captured_kw.append({"prefer_cached_bundles": flags})
+        return "ipc"
+
+    monkeypatch.setattr(svc, "open_sessions_in_timeline", _fake_open_sessions_kw)
+    QTest.mouseClick(panel.btn_open_timeline, Qt.LeftButton, Qt.AltModifier)
+    app.processEvents()
+    assert len(captured_calls) == 3
+    assert captured_calls[2][1] == "append"
+    assert captured_kw[-1]["prefer_cached_bundles"]
+    assert all(flag is False for flag in captured_kw[-1]["prefer_cached_bundles"])
+
     # 3) Context menu on multi-selection offers multi-selected Open & Replace actions
     ctx_menu = panel.build_context_menu_for_record(panel.selected_eeg_records()[0])
     texts = [a.text() for a in ctx_menu.actions() if not a.isSeparator()]
@@ -108,8 +126,8 @@ def test_day_detail_multi_select_and_open_all_day(tmp_path: Path, monkeypatch) -
     rep_action = next(a for a in ctx_menu.actions() if a.text() == "Replace Timeline with 2 Selected")
     rep_action.trigger()
     app.processEvents()
-    assert len(captured_calls) == 3
-    assert captured_calls[2][1] == "replace"
+    assert len(captured_calls) == 4
+    assert captured_calls[3][1] == "replace"
 
     win.close()
     app.processEvents()
@@ -278,9 +296,11 @@ def test_open_sessions_in_timeline_batch_ipc_and_clean_spawn_env(tmp_path: Path,
         assert len(msg["sessions"]) == 2
         # Discovered session with duration_sec=None must keep end=None (no fake +3600s)
         assert msg["sessions"][0]["end"] is None
-        assert msg["sessions"][0]["prefer_cached_spectrograms"] is False
+        assert msg["sessions"][0]["prefer_cached_spectrograms"] is True
+        assert msg["sessions"][0]["prefer_cached_bundles"] is True
         assert msg["sessions"][1]["end"] is not None
         assert msg["sessions"][1]["prefer_cached_spectrograms"] is True
+        assert msg["sessions"][1]["prefer_cached_bundles"] is True
     finally:
         server.close()
         QLocalServer.removeServer(server_name)
@@ -316,5 +336,19 @@ def test_open_sessions_in_timeline_batch_ipc_and_clean_spawn_env(tmp_path: Path,
     assert str(xdf_a.resolve()) in cmd_args
     assert str(xdf_b.resolve()) in cmd_args
     assert "--prefer-cached-spectrograms" in cmd_args
+    assert "--no-cached-bundles" not in cmd_args
     assert "QT_API" not in child_env
+
+    # 3) Alt-style handoff (prefer_cached_bundles=False) cold-starts with --no-cached-bundles
+    popen_calls.clear()
+    monkeypatch.setattr(timeline_handoff, "_LAST_SPAWN_MONOTONIC", 0.0)
+    res_spawn_no_bundles = timeline_handoff.open_sessions_in_timeline(
+        [{"xdf_path": str(xdf_a), "status": "computed", "prefer_cached_bundles": False}],
+        mode="replace",
+        server_name=dead_server,
+        connect_attempts=1,
+    )
+    assert res_spawn_no_bundles == "spawned"
+    assert len(popen_calls) == 1
+    assert "--no-cached-bundles" in popen_calls[0][0]
     assert "VIRTUAL_ENV" not in child_env

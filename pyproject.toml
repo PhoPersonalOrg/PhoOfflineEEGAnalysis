@@ -1,12 +1,12 @@
 [project]
 name = "phoofflineeeganalysis"
-version = "0.3.3"
+version = "0.3.4"
 description = "Add your description here"
 readme = "README.md"
 authors = [
     { name = "Pho Hale", email = "PhoHale@gmail.com" }
 ]
-requires-python = ">=3.10,<3.11"
+requires-python = ">=3.11,<3.12"
 dependencies = [
     "ipykernel>=6.30.1",
     "scipy>=1.13.1",
@@ -14,7 +14,7 @@ dependencies = [
     "wheel>=0.45.1",
     "numpy>=2.0.2",
     "qtpy>=2.4.3",
-    "pyqt5==5.15.11",
+    "pyqt5==5.15.9",
     "pyqt5-qt5==5.15.2",
     "pyqt5-sip==12.17.0",
     "pyqt5singleton>=0.1,<0.2",
@@ -84,6 +84,7 @@ dependencies = [
     "imageio>=2.37.2",
     "pyarrow>=23.0.0",
     "pyprep>=0.6.0",
+    "specparam>=2.0.0rc7",
     "pandas>=2.2.0",
     "pyyaml>=6.0",
     "pyqtgraph>=0.13.0",
@@ -100,8 +101,12 @@ build-backend = "hatchling.build"
 [tool.uv]
 # pyphocorehelpers (transitive via py-pho-timeline) pins pandas 1.5.3, which does not support numpy 2.x ABI.
 # Force numpy 2 across path deps (phopymnehelper still declares numpy~=1.20).
-# Full `uv lock` currently fails on path-dep requires-python mismatches (e.g. py-pho-timeline==3.11.11);
-# use `uv sync --frozen` / `uv run --frozen` on this machine until that is reconciled.
+# Lock only for this dev machine (win32 x64 + py 3.10 venv). Without this, uv also resolves
+# hypothetical win32-arm64 + py3.10 splits that cannot satisfy py-pho-timeline's requires-python.
+# Full `uv sync` / `uv lock` reconciles path deps (py-pho-timeline → dose-analysis-python); on
+# Python 3.10 that hits pysb>=1.17 (needs 3.11). Prefer `uv sync --frozen` on 3.10; after Dose-Analysis-Python
+# pin fixes, regenerate lock on 3.11 or keep frozen + `uv pip install` for one-off deps (e.g. specparam).
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
 override-dependencies = ["pandas>=2.2.0", "numpy>=2.0.2"]
 
 [tool.uv.sources]
