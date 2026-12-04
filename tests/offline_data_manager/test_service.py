@@ -97,3 +97,12 @@ def test_service_compute_options_and_compute_session(tmp_path: Path, monkeypatch
     assert captured["n_most_recent_sessions_to_preprocess"] is None
     assert captured["included_xdf_paths"] == [xdf_file]
     assert captured["included_xdf_file_names"] == [xdf_file.name]
+
+    xdf_file_b = tmp_path / "LabRecorder_Primary" / "recording_2026-11-12_190000.xdf"
+    xdf_file_b.write_bytes(b"XDF:")
+    rec_b = {"kind": "session", "xdf_path": str(xdf_file_b), "filename": xdf_file_b.name}
+    captured.clear()
+    out_multi = svc.compute_sessions([rec, rec_b])
+    assert out_multi == "computed_ok"
+    assert captured["included_xdf_paths"] == [xdf_file, xdf_file_b]
+    assert captured["included_xdf_file_names"] == [xdf_file.name, xdf_file_b.name]

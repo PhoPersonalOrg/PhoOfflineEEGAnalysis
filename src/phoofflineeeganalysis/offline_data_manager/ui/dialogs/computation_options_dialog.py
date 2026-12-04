@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
@@ -26,20 +26,27 @@ from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTo
 class ComputationOptionsDialog(QDialog):
     """Edit current EEG computation options, with Save Options vs Save & Compute actions."""
 
-    def __init__(self, options: Dict[str, Any], *, target_record: Optional[Dict[str, Any]] = None, parent: Optional[QWidget] = None):
+    def __init__(self, options: Dict[str, Any], *, target_record: Optional[Dict[str, Any]] = None, target_records: Optional[Sequence[Dict[str, Any]]] = None, parent: Optional[QWidget] = None):
         super().__init__(parent=parent)
         self.setWindowTitle("Computation Options")
         self.setStyleSheet(DesignTokens.app_stylesheet())
         self.resize(500, 340)
 
-        self._target_record = target_record
+        if target_records is not None:
+            records = [r for r in target_records if isinstance(r, dict)]
+        elif target_record is not None:
+            records = [target_record]
+        else:
+            records = []
+        self._target_records: List[Dict[str, Any]] = records
+        self._target_record = records[0] if records else None
         self.run_requested: bool = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(DesignTokens.Spacing.LG, DesignTokens.Spacing.LG, DesignTokens.Spacing.LG, DesignTokens.Spacing.LG)
         root.setSpacing(DesignTokens.Spacing.MD)
 
-        if target_record is not None:
+        if records:
             card = QFrame(self)
             card.setObjectName("SectionCard")
             card.setAttribute(Qt.WA_StyledBackground, True)
@@ -48,26 +55,39 @@ class ComputationOptionsDialog(QDialog):
             card_lay.setSpacing(3)
 
             top = QHBoxLayout()
-            fname = str(target_record.get("filename") or "session.xdf")
-            fname_lbl = QLabel(fname, card)
+            first = records[0]
+            if len(records) == 1:
+                title = str(first.get("filename") or "session.xdf")
+            else:
+                title = f"{len(records)} selected sessions"
+            fname_lbl = QLabel(title, card)
             fname_lbl.setFont(DesignTokens.ui_font(10, bold=True))
             top.addWidget(fname_lbl)
 
-            status = str(target_record.get("status") or "discovered")
-            badge = QLabel(status, card)
-            badge.setFont(DesignTokens.mono_font(8, bold=True))
-            badge.setStyleSheet(DesignTokens.status_badge_qss(status))
-            top.addWidget(badge)
+            if len(records) == 1:
+                status = str(first.get("status") or "discovered")
+                badge = QLabel(status, card)
+                badge.setFont(DesignTokens.mono_font(8, bold=True))
+                badge.setStyleSheet(DesignTokens.status_badge_qss(status))
+                top.addWidget(badge)
             top.addStretch(1)
             card_lay.addLayout(top)
 
-            raw_path = str(target_record.get("xdf_path") or target_record.get("path") or "")
-            if raw_path:
-                path_lbl = QLabel(raw_path, card)
-                path_lbl.setObjectName("MutedLabel")
-                path_lbl.setFont(DesignTokens.mono_font(8))
-                path_lbl.setWordWrap(True)
-                card_lay.addWidget(path_lbl)
+            if len(records) == 1:
+                raw_path = str(first.get("xdf_path") or first.get("path") or "")
+                if raw_path:
+                    path_lbl = QLabel(raw_path, card)
+                    path_lbl.setObjectName("MutedLabel")
+                    path_lbl.setFont(DesignTokens.mono_font(8))
+                    path_lbl.setWordWrap(True)
+                    card_lay.addWidget(path_lbl)
+            else:
+                names = [str(r.get("filename") or r.get("xdf_path") or r.get("path") or "session.xdf") for r in records]
+                names_lbl = QLabel("\n".join(names[:8]) + ("\n…" if len(names) > 8 else ""), card)
+                names_lbl.setObjectName("MutedLabel")
+                names_lbl.setFont(DesignTokens.mono_font(8))
+                names_lbl.setWordWrap(True)
+                card_lay.addWidget(names_lbl)
             root.addWidget(card)
 
         hint = QLabel("Regular LMB on Compute runs immediately with these current options; Alt+LMB opens this panel.", self)
@@ -114,10 +134,11 @@ class ComputationOptionsDialog(QDialog):
         self.btn_save_only.clicked.connect(self._on_save_only_clicked)
         btn_row.addWidget(self.btn_save_only)
 
-        self.btn_compute_now = QPushButton("Compute", self)
+        compute_btn_text = f"Compute {len(records)}" if len(records) > 1 else "Compute"
+        self.btn_compute_now = QPushButton(compute_btn_text, self)
         self.btn_compute_now.setObjectName("ComputeButton")
-        self.btn_compute_now.setToolTip("Save options and start computing the selected .xdf session now")
-        self.btn_compute_now.setEnabled(target_record is not None)
+        self.btn_compute_now.setToolTip("Save options and start computing the selected .xdf session(s) now")
+        self.btn_compute_now.setEnabled(bool(records))
         self.btn_compute_now.clicked.connect(self._on_compute_now_clicked)
         btn_row.addWidget(self.btn_compute_now)
 

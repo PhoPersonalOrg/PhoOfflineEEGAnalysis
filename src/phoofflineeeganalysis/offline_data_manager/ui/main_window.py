@@ -534,17 +534,30 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self._run_job("Inspect XDF Stream Chips", _work, _done)
 
 
-    def _on_compute_session_requested(self, record: Dict[str, Any], open_options: bool) -> None:
-        if not isinstance(record, dict) or record.get("kind") != "session":
+    @staticmethod
+    def _normalize_compute_records(records_or_record: Union[Dict[str, Any], Sequence[Dict[str, Any]], None]) -> List[Dict[str, Any]]:
+        if records_or_record is None:
+            return []
+        if isinstance(records_or_record, dict):
+            items: Sequence[Any] = [records_or_record]
+        else:
+            items = records_or_record
+        return [r for r in items if isinstance(r, dict) and r.get("kind") == "session"]
+
+
+    def _on_compute_session_requested(self, records_or_record: Union[Dict[str, Any], Sequence[Dict[str, Any]]], open_options: bool) -> None:
+        records = self._normalize_compute_records(records_or_record)
+        if not records:
             return
         if open_options:
-            self.on_open_compute_options(target_record=record)
+            self.on_open_compute_options(target_records=records)
         else:
-            self._start_compute_single_session(record)
+            self._start_compute_sessions(records)
 
 
-    def on_open_compute_options(self, target_record: Optional[Dict[str, Any]] = None) -> None:
-        dialog = ComputationOptionsDialog(options=self.service.get_compute_options(), target_record=target_record, parent=self)
+    def on_open_compute_options(self, target_record: Optional[Dict[str, Any]] = None, target_records: Optional[Sequence[Dict[str, Any]]] = None) -> None:
+        records = self._normalize_compute_records(target_records if target_records is not None else target_record)
+        dialog = ComputationOptionsDialog(options=self.service.get_compute_options(), target_records=records or None, parent=self)
         if dialog.exec_() != QDialog.Accepted:
             return
         updated = self.service.update_compute_options(dialog.get_options(), persist=True)
@@ -554,29 +567,59 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             f"load_preprocessed={updated.get('should_load_preprocessed')}, workers={updated.get('absolute_max_workers')}"
         )
         self.statusBar().showMessage("Saved current computation options", 4000)
-        if dialog.run_requested and target_record is not None:
-            self._start_compute_single_session(target_record)
+        if dialog.run_requested and records:
+            self._start_compute_sessions(records)
 
 
     def _start_compute_single_session(self, record: Dict[str, Any]) -> None:
-        raw_path = record.get("xdf_path") or record.get("path")
-        if not raw_path:
-            QMessageBox.warning(self, "Compute Session", "Selected .xdf session has no file path.")
+        self._start_compute_sessions([record])
+
+
+    def _start_compute_sessions(self, records: Sequence[Dict[str, Any]]) -> None:
+        records = self._normalize_compute_records(records)
+        if not records:
+            QMessageBox.warning(self, "Compute Session", "No .xdf sessions selected.")
             return
-        xdf_path = Path(str(raw_path))
-        if not xdf_path.is_file():
-            QMessageBox.warning(self, "Compute Session", f"XDF file not found on disk:\n{xdf_path}")
+        missing: List[str] = []
+        resolved: List[Dict[str, Any]] = []
+        for rec in records:
+            raw_path = rec.get("xdf_path") or rec.get("path")
+            if not raw_path:
+                missing.append(str(rec.get("filename") or "(unnamed)"))
+                continue
+            xdf_path = Path(str(raw_path))
+            if not xdf_path.is_file():
+                missing.append(xdf_path.name)
+                continue
+            resolved.append(rec)
+        ## END for rec in records...
+
+        if missing:
+            QMessageBox.warning(self, "Compute Session", "XDF file(s) not found on disk:\n" + "\n".join(missing))
             return
-        fname = record.get("filename") or xdf_path.name
+        if not resolved:
+            QMessageBox.warning(self, "Compute Session", "Selected .xdf session(s) have no file path.")
+            return
+
+        n = len(resolved)
+        if n == 1:
+            fname = resolved[0].get("filename") or Path(str(resolved[0].get("xdf_path") or resolved[0].get("path"))).name
+            job_label = f"Compute {fname}"
+            done_ok = f"Finished computing {fname}."
+            done_cancel = f"Compute cancelled for {fname}."
+        else:
+            job_label = f"Compute {n} sessions"
+            done_ok = f"Finished computing {n} sessions."
+            done_cancel = f"Compute cancelled for {n} sessions."
 
         def _work(progress: Callable[..., None]) -> Any:
-            return self.service.compute_session(record, progress=progress, cancel_event=self._cancel_event)
+            return self.service.compute_sessions(resolved, progress=progress, cancel_event=self._cancel_event)
 
         def _done(_result: Any) -> None:
-            self.log(f"Compute cancelled for {fname}." if self._last_job_cancelled else f"Finished computing {fname}.")
+            self.log(done_cancel if self._last_job_cancelled else done_ok)
             self.reload_catalogs()
 
-        self._run_job(f"Compute {fname}", _work, _done, poll_catalog=True, cancelable=True)
+        self._run_job(job_label, _work, _done, poll_catalog=True, cancelable=True)
 
 
     def on_process_sessions(self) -> None:

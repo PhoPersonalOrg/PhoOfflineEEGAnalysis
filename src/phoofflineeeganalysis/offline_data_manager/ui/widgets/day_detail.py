@@ -177,7 +177,7 @@ class DayRecordRowWidget(QWidget):
 class DayDetailPanel(QFrame):
     """Right-hand inspector (~360px) listing selected-day recordings with tab filters, Compute, and Timeline CTA."""
 
-    computeSessionRequested = pyqtSignal(object, bool)  # (record: Dict[str, Any], open_options: bool)
+    computeSessionRequested = pyqtSignal(object, bool)  # (records: List[Dict[str, Any]], open_options: bool)
     openInTimelineRequested = pyqtSignal(object)  # Dict[str, Any] (legacy single-session signal)
     openSessionsInTimelineRequested = pyqtSignal(list, str)  # (records: List[Dict[str, Any]], mode: 'append' | 'replace')
     statusMessage = pyqtSignal(str, int)
@@ -263,7 +263,7 @@ class DayDetailPanel(QFrame):
         self.btn_compute = _ComputePushButton("Compute", self)
         self.btn_compute.setObjectName("ComputeButton")
         self.btn_compute.setEnabled(False)
-        self.btn_compute.setToolTip("LMB: Compute selected .xdf session with current options\nAlt+LMB: Open Computation Options panel")
+        self.btn_compute.setToolTip("LMB: Compute selected .xdf session(s) with current options\nAlt+LMB: Open Computation Options panel")
         self.btn_compute.computeClicked.connect(self._on_compute_clicked)
         cta_row.addWidget(self.btn_compute)
 
@@ -383,20 +383,21 @@ class DayDetailPanel(QFrame):
         day_eeg = self.day_eeg_records()
         rec = self.selected_record()
         has_rec = rec is not None
-        is_single_eeg = bool(has_rec and rec.get("kind") == "session")
+        n_eeg = len(sel_eeg)
 
         self.btn_reveal.setEnabled(has_rec)
         self.btn_copy_path.setEnabled(has_rec)
-        self.btn_compute.setEnabled(is_single_eeg and not self._job_running)
+        self.btn_compute.setEnabled(n_eeg >= 1 and not self._job_running)
+        self.btn_compute.setText(f"Compute {n_eeg}" if n_eeg > 1 else "Compute")
 
         has_day_eeg = len(day_eeg) > 0
         self.btn_open_day_timeline.setEnabled(has_day_eeg)
         self.btn_open_day_timeline.setText(f"Open Day ({len(day_eeg)})" if has_day_eeg else "Open Day")
 
-        if len(sel_eeg) > 1:
+        if n_eeg > 1:
             self.btn_open_timeline.setEnabled(True)
-            self.btn_open_timeline.setText(f"Open {len(sel_eeg)} in Timeline")
-        elif len(sel_eeg) == 1:
+            self.btn_open_timeline.setText(f"Open {n_eeg} in Timeline")
+        elif n_eeg == 1:
             self.btn_open_timeline.setEnabled(True)
             self.btn_open_timeline.setText("Open in Timeline")
         elif len(sel_all) == 0 and has_day_eeg:
@@ -408,10 +409,10 @@ class DayDetailPanel(QFrame):
 
 
     def _on_compute_clicked(self, open_options: bool) -> None:
-        rec = self.selected_record()
-        if rec is None or rec.get("kind") != "session":
+        sel_eeg = self.selected_eeg_records()
+        if not sel_eeg:
             return
-        self.computeSessionRequested.emit(rec, bool(open_options))
+        self.computeSessionRequested.emit(list(sel_eeg), bool(open_options))
 
 
     def _on_open_day_timeline_clicked(self) -> None:
@@ -453,12 +454,13 @@ class DayDetailPanel(QFrame):
 
         menu = _AltAwareMenu(self)
         if is_eeg:
-            act_compute = menu.addAction("Compute\tAlt+Click: Options")
+            compute_lbl = f"Compute {len(target_eeg)}\tAlt+Click: Options" if len(target_eeg) > 1 else "Compute\tAlt+Click: Options"
+            act_compute = menu.addAction(compute_lbl)
             act_compute.setEnabled(not self._job_running)
             act_compute.setToolTip("LMB: Compute with current options | Alt+LMB: Open Computation Options")
             act_compute.triggered.connect(
-                lambda _checked=False: self.computeSessionRequested.emit(
-                    rec,
+                lambda _checked=False, recs=list(target_eeg): self.computeSessionRequested.emit(
+                    recs,
                     bool(menu.alt_clicked or (QApplication.keyboardModifiers() & Qt.AltModifier)),
                 )
             )

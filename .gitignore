@@ -35,4 +35,4 @@ examples_jupyter/EXTERNAL
 .cursor/chats
 config/*.local.yaml
 config/**/*.local.yaml
-
+output/session_catalog/sessions.sqlite

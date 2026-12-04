@@ -144,30 +144,31 @@ def test_compute_button_and_context_menu_lmb_vs_alt_lmb(tmp_path: Path, monkeypa
 
     opened_options_targets = []
 
-    def _fake_open_options(target_record=None):
-        opened_options_targets.append(target_record)
+    def _fake_open_options(target_record=None, target_records=None):
+        opened_options_targets.append(target_records if target_records is not None else target_record)
         svc.update_compute_options({"use_computation_cache": False, "absolute_max_workers": 6}, persist=False)
 
     computed_calls = []
 
-    def _fake_start_compute(record):
-        computed_calls.append((record["filename"], dict(svc.get_compute_options())))
+    def _fake_start_compute(records):
+        names = [r["filename"] for r in records]
+        computed_calls.append((names, dict(svc.get_compute_options())))
 
     monkeypatch.setattr(win, "on_open_compute_options", _fake_open_options)
-    monkeypatch.setattr(win, "_start_compute_single_session", _fake_start_compute)
+    monkeypatch.setattr(win, "_start_compute_sessions", _fake_start_compute)
 
     # 1) Alt+LMB on bottom Compute button -> opens Computation Options panel without running immediately
     QTest.mouseClick(panel.btn_compute, Qt.LeftButton, Qt.AltModifier)
     app.processEvents()
     assert len(opened_options_targets) == 1
-    assert opened_options_targets[0]["filename"] == first_sess["filename"]
+    assert opened_options_targets[0][0]["filename"] == first_sess["filename"]
     assert len(computed_calls) == 0
 
     # 2) Regular LMB on bottom Compute button -> starts compute immediately using updated current options
     QTest.mouseClick(panel.btn_compute, Qt.LeftButton, Qt.NoModifier)
     app.processEvents()
     assert len(computed_calls) == 1
-    assert computed_calls[0][0] == first_sess["filename"]
+    assert computed_calls[0][0] == [first_sess["filename"]]
     assert computed_calls[0][1]["use_computation_cache"] is False
     assert computed_calls[0][1]["absolute_max_workers"] == 6
 

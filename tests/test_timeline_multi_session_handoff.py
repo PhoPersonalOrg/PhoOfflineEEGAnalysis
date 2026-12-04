@@ -100,6 +100,59 @@ def test_day_detail_multi_select_and_open_all_day(tmp_path: Path, monkeypatch) -
     app.processEvents()
 
 
+def test_day_detail_multi_select_compute(tmp_path: Path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    svc = build_populated_sample_service(tmp_path)
+    win = PhoOfflineDataManagerWindow(service=svc, auto_select_latest_day=False)
+    win.show()
+    win.calendar_panel.set_selected_day(SAMPLE_ANCHOR_DAY)
+    win._on_day_selected(SAMPLE_ANCHOR_DAY)
+    app.processEvents()
+
+    panel = win.day_detail_panel
+    eeg_rows = []
+    for row_idx in range(panel.records_list.count()):
+        it = panel.records_list.item(row_idx)
+        rec = it.data(Qt.UserRole)
+        if isinstance(rec, dict) and rec.get("kind") == "session":
+            eeg_rows.append(row_idx)
+            xdf_path = Path(str(rec.get("xdf_path") or rec.get("path")))
+            xdf_path.parent.mkdir(parents=True, exist_ok=True)
+            if not xdf_path.is_file():
+                xdf_path.write_bytes(b"XDF:")
+    ## END for row_idx in range(panel.records_list.count())...
+
+    assert len(eeg_rows) == 2
+    panel.records_list.clearSelection()
+    for row_idx in eeg_rows:
+        panel.records_list.item(row_idx).setSelected(True)
+    ## END for row_idx in eeg_rows...
+
+    panel.records_list.setCurrentRow(eeg_rows[-1], QItemSelectionModel.NoUpdate)
+    app.processEvents()
+    assert len(panel.selected_eeg_records()) == 2
+    assert panel.btn_compute.isEnabled()
+    assert panel.btn_compute.text() == "Compute 2"
+
+    computed_batches: list[list[str]] = []
+
+    def _fake_start_compute(records):
+        computed_batches.append([r["filename"] for r in records])
+
+    monkeypatch.setattr(win, "_start_compute_sessions", _fake_start_compute)
+    QTest.mouseClick(panel.btn_compute, Qt.LeftButton, Qt.NoModifier)
+    app.processEvents()
+    assert len(computed_batches) == 1
+    assert len(computed_batches[0]) == 2
+
+    ctx_menu = panel.build_context_menu_for_record(panel.selected_eeg_records()[0])
+    texts = [a.text() for a in ctx_menu.actions() if not a.isSeparator()]
+    assert any(t.startswith("Compute 2") for t in texts)
+
+    win.close()
+    app.processEvents()
+
+
 def test_open_sessions_in_timeline_batch_ipc_and_clean_spawn_env(tmp_path: Path, monkeypatch) -> None:
     app = QApplication.instance() or QApplication([])
     xdf_a = tmp_path / "sess_a.xdf"

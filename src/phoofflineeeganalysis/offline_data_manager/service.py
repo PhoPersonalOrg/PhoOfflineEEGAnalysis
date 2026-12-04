@@ -283,17 +283,28 @@ class OfflineDataManagerService:
 
     def compute_session(self, record_or_path: Union[Dict[str, Any], str, Path], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, **option_overrides: Any) -> Any:
         """Compute a single selected ``.xdf`` session using the current computation options (plus any *option_overrides*)."""
-        if isinstance(record_or_path, dict):
-            raw_path = record_or_path.get("xdf_path") or record_or_path.get("path")
-        else:
-            raw_path = record_or_path
-        if not raw_path:
-            raise ValueError("Selected session has no .xdf file path")
-        xdf_path = Path(str(raw_path))
+        return self.compute_sessions([record_or_path], progress=progress, cancel_event=cancel_event, **option_overrides)
+
+
+    def compute_sessions(self, records_or_paths: Sequence[Union[Dict[str, Any], str, Path]], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, **option_overrides: Any) -> Any:
+        """Compute one or more selected ``.xdf`` sessions using the current computation options (plus any *option_overrides*)."""
+        xdf_paths: List[Path] = []
+        for item in records_or_paths:
+            if isinstance(item, dict):
+                raw_path = item.get("xdf_path") or item.get("path")
+            else:
+                raw_path = item
+            if not raw_path:
+                raise ValueError("Selected session has no .xdf file path")
+            xdf_paths.append(Path(str(raw_path)))
+        ## END for item in records_or_paths...
+
+        if not xdf_paths:
+            raise ValueError("No .xdf sessions selected for compute")
         call_kwargs: Dict[str, Any] = dict(option_overrides)
         call_kwargs["n_most_recent_sessions_to_preprocess"] = None
-        call_kwargs["included_xdf_paths"] = [xdf_path]
-        call_kwargs["included_xdf_file_names"] = [xdf_path.name]
+        call_kwargs["included_xdf_paths"] = xdf_paths
+        call_kwargs["included_xdf_file_names"] = [p.name for p in xdf_paths]
         return self.process_sessions(progress=progress, cancel_event=cancel_event, **call_kwargs)
 
 
