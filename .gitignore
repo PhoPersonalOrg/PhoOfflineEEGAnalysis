@@ -37,3 +37,4 @@ config/*.local.yaml
 config/**/*.local.yaml
 **/output/session_catalog/sessions.sqlite
 _tmp_batch_lab_repro*
+**/.venv
