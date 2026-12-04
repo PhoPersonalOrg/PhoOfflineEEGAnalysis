@@ -1461,7 +1461,7 @@ class SpectogramPlottingHelper:
 
 
 	@classmethod
-	def process_XDFs_main(cls, n_most_recent_sessions_to_preprocess: Optional[int] = 5, should_write_final_merged_eeg_fif: bool = True, included_xdf_file_names: Optional[List]=None, included_xdf_paths: Optional[List[Path]] = None, should_load_preprocessed: bool = False, use_computation_cache: bool = True, cache_root: Optional[Path] = None, use_mtime_in_cache_key: bool = False, use_graph_computation_cache: bool = False, absolute_max_workers: int = 2, session_catalog: Optional[SessionCatalog] = None, use_session_catalog: bool = True, retain_in_memory: bool = True, session_sink: Optional[Callable[[int, Any, Any, Any, Any], None]] = None, progress_callback: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, computation_recipe: Optional[Dict[str, Any]] = None, computation_goals: Optional[List[str]] = None, params_by_node: Optional[Dict[str, Dict[str, Any]]] = None):
+	def process_XDFs_main(cls, n_most_recent_sessions_to_preprocess: Optional[int] = 5, should_write_final_merged_eeg_fif: bool = True, included_xdf_file_names: Optional[List]=None, included_xdf_paths: Optional[List[Path]] = None, should_load_preprocessed: bool = False, use_computation_cache: bool = True, cache_root: Optional[Path] = None, use_mtime_in_cache_key: bool = False, use_graph_computation_cache: bool = False, absolute_max_workers: int = 2, session_catalog: Optional[SessionCatalog] = None, use_session_catalog: bool = True, retain_in_memory: bool = True, session_sink: Optional[Callable[[int, Any, Any, Any, Any], None]] = None, progress_callback: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, computation_recipe: Optional[Dict[str, Any]] = None, computation_goals: Optional[List[str]] = None, params_by_node: Optional[Dict[str, Dict[str, Any]]] = None, force_computation_goals: Optional[List[str]] = None):
 		""" Processes a single .xdf file independently to produce all exports
 
 			from PhoOfflineEEGAnalysis.main_analyze_run import SpectogramPlottingHelper
@@ -1477,6 +1477,7 @@ class SpectogramPlottingHelper:
 			*cancel_event*: when set, pending (not-yet-started) futures are cancelled; in-flight sessions finish, then the batch returns early.
 
 			*computation_recipe* / *computation_goals* / *params_by_node* control which EEG DAG nodes are required and recorded into session catalog provenance.
+			*force_computation_goals*: node ids to re-run even when catalog provenance already matches the recipe (e.g. Batch Lab needs artifacts rewritten).
 
 		"""
 		from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_global_params, effective_goals, effective_params_by_node, expected_cache_keys_for_session, normalize_recipe
@@ -1708,9 +1709,10 @@ class SpectogramPlottingHelper:
 						extras["session_t_start_unix"] = float(md.timestamp())
 					expected_keys = expected_cache_keys_for_session(session_fp, recipe=recipe, goals=required_goals)
 					goals_to_run = list(required_goals)
+					force_goals = [str(g) for g in (force_computation_goals or []) if g]
 					if catalog is not None:
 						coverage0 = catalog.computation_coverage(a_xdf_file, expected_keys, required_goals=required_goals)
-						goals_to_run = list(coverage0.get("missing") or []) + list(coverage0.get("stale") or [])
+						goals_to_run = list(coverage0.get("missing") or []) + list(coverage0.get("stale") or []) + list(force_goals)
 						# Deduplicate while preserving order
 						_seen_g = set()
 						goals_to_run = [g for g in goals_to_run if not (g in _seen_g or _seen_g.add(g))]
@@ -1724,6 +1726,8 @@ class SpectogramPlottingHelper:
 						else:
 							if not goals_to_run:
 								goals_to_run = list(required_goals)
+							if force_goals:
+								print(f"  Force-recomputing goals: {force_goals}")
 					if result is None:
 						if not goals_to_run:
 							goals_to_run = list(required_goals)
@@ -1733,6 +1737,23 @@ class SpectogramPlottingHelper:
 						if catalog is not None:
 							if node_meta:
 								catalog.record_computations_batch(a_xdf_file, node_meta)
+							# Persist batch-lab artifacts (e.g. eeg_manifold embeddings) for cross-session viewers
+							try:
+								from phoofflineeeganalysis.batch_lab.artifact_store import BatchArtifactStore
+								art_root = cache_root / "batch_artifacts"
+								store = BatchArtifactStore(root=art_root)
+								n_saved = 0
+								for nid, meta in (node_meta or {}).items():
+									ck = (meta or {}).get("cache_key_hex") if isinstance(meta, dict) else None
+									payload = (result or {}).get(nid) if isinstance(result, dict) else None
+									if ck and isinstance(payload, dict):
+										if store.save_from_graph_result(str(nid), str(ck), payload, xdf_path=a_xdf_file) is not None:
+											n_saved += 1
+								## END for nid, meta in (node_meta or {}).items()...
+
+								print(f"  Batch artifacts saved: {n_saved} → {art_root.as_posix()}")
+							except Exception as _art_err:
+								print(f"  Warning: batch artifact save skipped: {_art_err}")
 							if fif_export_path is not None or mat_export_path is not None:
 								catalog.mark_exported(a_xdf_file, fif_path=fif_export_path, mat_path=mat_export_path, recording_datetime=meas_date if isinstance(meas_date, datetime) else None, duration_sec=duration_sec)
 							# Prefer recipe-derived status (computed/partial/exported); fall back to coarse mark_computed when provenance is empty.

@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 from typing import List, Optional
 
+import phoofflineeeganalysis.batch_lab._qt_env  # noqa: F401  — pin PyQt5 before pyqtgraph
 from phoofflineeeganalysis.offline_data_manager.ui.main_window import launch_offline_data_manager
 
 

@@ -91,6 +91,9 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self._last_job_cancelled: bool = False
         self._job_cancelable: bool = False
         self._job_name: str = ""
+        self._allow_compute_enqueue: bool = False
+        self._compute_queue: List[Dict[str, Any]] = []
+        self._active_compute_keys: Set[str] = set()
         self._menu_job_actions: List[QAction] = []
         self._active_modality_filters: Set[str] = set(ALL_MODALITY_KEYS)
         self._did_initial_day_jump: bool = not auto_select_latest_day
@@ -185,6 +188,11 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self.action_replace_selected_timeline.triggered.connect(lambda: self._open_current_selection_or_day_in_timeline(mode="replace"))
         sessions_menu.addAction(self.action_replace_selected_timeline)
 
+        self.action_open_batch_lab = QAction("Open Selected / Day in Batch Analysis Lab", self)
+        self.action_open_batch_lab.setShortcut("Ctrl+B")
+        self.action_open_batch_lab.triggered.connect(self._open_current_selection_or_day_in_batch_lab)
+        sessions_menu.addAction(self.action_open_batch_lab)
+
         sessions_menu.addSeparator()
         self.action_reload_catalogs = QAction("Reload Catalogs From Disk", self)
         self.action_reload_catalogs.triggered.connect(self.reload_catalogs)
@@ -247,12 +255,14 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self.left_rail.consolidateMediaRequested.connect(self.on_consolidate_media)
         self.left_rail.sourcesPathsRequested.connect(self.on_edit_paths)
 
-        self.calendar_panel.daySelected.connect(self._on_day_selected)
+        self.calendar_panel.daysSelected.connect(self._on_days_selected)
         self.day_detail_panel.computeSessionRequested.connect(self._on_compute_session_requested)
         self.day_detail_panel.openInTimelineRequested.connect(self._on_open_in_timeline)
         self.day_detail_panel.openSessionsInTimelineRequested.connect(self._on_open_sessions_in_timeline)
+        self.day_detail_panel.openBatchLabRequested.connect(self._on_open_batch_lab)
         self.day_detail_panel.statusMessage.connect(self.statusBar().showMessage)
         self.job_log_panel.cancelRequested.connect(self.on_cancel_job)
+        self._batch_lab_window = None
 
 
     def log(self, message: str) -> None:
@@ -288,15 +298,15 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         if datasource is not None:
             self.calendar_panel.set_datasource(datasource)
 
-        selected_day = self.calendar_panel.selected_day_utc()
-        records = self.service.day_records(selected_day, modality_filters=eff_filters)
+        selected_days = self.calendar_panel.selected_days_utc()
+        records = self.service.records_for_days(selected_days, modality_filters=eff_filters)
         if allow_initial_jump and not records:
             latest = self._find_latest_catalog_day(payload.get("sessions_df"), payload.get("media_df"))
             if latest is not None:
                 self.calendar_panel.set_selected_day(latest)
-                selected_day = self.calendar_panel.selected_day_utc()
-                records = self.service.day_records(selected_day, modality_filters=eff_filters)
-        self.day_detail_panel.set_day_records(selected_day, records)
+                selected_days = self.calendar_panel.selected_days_utc()
+                records = self.service.records_for_days(selected_days, modality_filters=eff_filters)
+        self.day_detail_panel.set_day_records(days=selected_days, records=records)
 
 
     @staticmethod
@@ -325,10 +335,25 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self._refresh_calendar_and_day()
 
 
+    def _on_days_selected(self, days_utc: object) -> None:
+        if isinstance(days_utc, (list, tuple)) and days_utc:
+            days = [d for d in days_utc if isinstance(d, datetime)]
+        else:
+            days = self.calendar_panel.selected_days_utc()
+        if not days:
+            days = [self.calendar_panel.selected_day_utc()]
+        records = self.service.records_for_days(days, modality_filters=self._effective_filters())
+        self.day_detail_panel.set_day_records(days=days, records=records)
+
+
     def _on_day_selected(self, day_utc: Optional[datetime]) -> None:
-        target = day_utc if day_utc is not None else self.calendar_panel.selected_day_utc()
-        records = self.service.day_records(target, modality_filters=self._effective_filters())
-        self.day_detail_panel.set_day_records(target, records)
+        # Prefer multi-day signal; keep as fallback when only singular emit fires.
+        days = self.calendar_panel.selected_days_utc()
+        if not days:
+            target = day_utc if day_utc is not None else self.calendar_panel.selected_day_utc()
+            days = [target]
+        records = self.service.records_for_days(days, modality_filters=self._effective_filters())
+        self.day_detail_panel.set_day_records(days=days, records=records)
 
 
     def _open_current_selection_or_day_in_timeline(self, mode: str = "append") -> None:
@@ -337,6 +362,27 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             QMessageBox.information(self, "Open in Timeline", "No EEG .xdf sessions are available on the selected day.")
             return
         self._on_open_sessions_in_timeline(target, mode=mode)
+
+
+    def _open_current_selection_or_day_in_batch_lab(self) -> None:
+        target = self.day_detail_panel.selected_eeg_records() or self.day_detail_panel.day_eeg_records()
+        if not target:
+            QMessageBox.information(self, "Batch Analysis Lab", "No EEG .xdf sessions are available on the selected day.")
+            return
+        self._on_open_batch_lab(target)
+
+
+    def _on_open_batch_lab(self, records: List[Dict[str, Any]]) -> None:
+        if not records:
+            return
+        try:
+            from phoofflineeeganalysis.batch_lab.ui.batch_lab_window import open_batch_lab
+
+            self._batch_lab_window = open_batch_lab(self.service, records, parent=self)
+            n = len(records)
+            self.statusBar().showMessage(f"Opened Batch Analysis Lab with {n} session(s)", 5000)
+        except Exception as exc:
+            QMessageBox.warning(self, "Batch Analysis Lab", str(exc))
 
 
     def _on_open_sessions_in_timeline(self, records: List[Dict[str, Any]], mode: str = "append") -> None:
@@ -363,10 +409,11 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self._on_open_sessions_in_timeline([record], mode="append")
 
 
-    def _set_job_running(self, running: bool, label: str = "") -> None:
+    def _set_job_running(self, running: bool, label: str = "", *, allow_compute_enqueue: bool = False) -> None:
+        self._allow_compute_enqueue = bool(running and allow_compute_enqueue)
         self.toolbar.set_job_running(running)
         self.left_rail.set_job_running(running)
-        self.day_detail_panel.set_job_running(running)
+        self.day_detail_panel.set_job_running(running, allow_compute_enqueue=self._allow_compute_enqueue)
         for act in self._menu_job_actions:
             act.setEnabled(not running)
         ## END for act in self._menu_job_actions...
@@ -379,7 +426,8 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             self.job_progress_bar.setMaximum(0)
             self.job_progress_bar.setValue(0)
             self.job_progress_bar.setFormat("%p% — working...")
-            self.job_progress_label.setText(f"Running: {label}..." if label else "Running...")
+            queue_bit = f" (+{len(self._compute_queue)} queued)" if self._compute_queue else ""
+            self.job_progress_label.setText(f"Running: {label}{queue_bit}..." if label else "Running...")
             self.statusBar().showMessage(f"Running: {label}...")
         else:
             self.job_progress_bar.setMaximum(1)
@@ -450,7 +498,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             pass
 
 
-    def _run_job(self, name: str, fn: Callable[[Callable[..., None]], Any], on_success: Callable[[Any], None], poll_catalog: bool = False, cancelable: bool = False) -> None:
+    def _run_job(self, name: str, fn: Callable[[Callable[..., None]], Any], on_success: Callable[[Any], None], poll_catalog: bool = False, cancelable: bool = False, *, allow_compute_enqueue: bool = False) -> None:
         if self._active_thread is not None:
             QMessageBox.information(self, "Job In Progress", "Another background job is currently running. Wait for it to finish.")
             return
@@ -459,7 +507,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self._cancel_event = threading.Event()
         self._job_cancelable = bool(cancelable)
         self.btn_cancel_job.setText("Cancel")
-        self._set_job_running(True, name)
+        self._set_job_running(True, name, allow_compute_enqueue=allow_compute_enqueue)
 
         thread = QThread(self)
         worker = _CallableWorker(fn)
@@ -489,6 +537,8 @@ class PhoOfflineDataManagerWindow(QMainWindow):
 
         def _handle_failed(err_tb: str) -> None:
             self._last_job_cancelled = False
+            self._compute_queue.clear()
+            self._active_compute_keys.clear()
             _cleanup()
             self.log(f"FAILED ({name}):\n{err_tb}")
             self._set_job_running(False, f"Failed: {name}")
@@ -575,6 +625,47 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self._start_compute_sessions([record])
 
 
+    @staticmethod
+    def _compute_record_key(record: Dict[str, Any]) -> Optional[str]:
+        raw_path = record.get("xdf_path") or record.get("path")
+        if not raw_path:
+            return None
+        try:
+            return str(Path(str(raw_path)).resolve())
+        except Exception:
+            return str(raw_path)
+
+
+    def _enqueue_compute_sessions(self, records: Sequence[Dict[str, Any]]) -> int:
+        """Append unique, on-disk sessions to the compute queue. Returns number newly queued."""
+        queued_keys = {self._compute_record_key(r) for r in self._compute_queue}
+        queued_keys.discard(None)
+        added = 0
+        for rec in records:
+            key = self._compute_record_key(rec)
+            if not key or key in self._active_compute_keys or key in queued_keys:
+                continue
+            self._compute_queue.append(rec)
+            queued_keys.add(key)
+            added += 1
+        ## END for rec in records...
+
+        return added
+
+
+    def _drain_compute_queue(self) -> None:
+        """Start the next queued compute batch once the active job slot is free."""
+        if self._active_thread is not None:
+            return
+        if self._last_job_cancelled:
+            return
+        if not self._compute_queue:
+            return
+        next_batch = list(self._compute_queue)
+        self._compute_queue.clear()
+        self._start_compute_sessions(next_batch)
+
+
     def _start_compute_sessions(self, records: Sequence[Dict[str, Any]]) -> None:
         records = self._normalize_compute_records(records)
         if not records:
@@ -601,6 +692,23 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             QMessageBox.warning(self, "Compute Session", "Selected .xdf session(s) have no file path.")
             return
 
+        if self._active_thread is not None:
+            if not self._allow_compute_enqueue:
+                QMessageBox.information(self, "Job In Progress", "Another background job is currently running. Wait for it to finish.")
+                return
+            n_added = self._enqueue_compute_sessions(resolved)
+            n_skipped = len(resolved) - n_added
+            if n_added:
+                self.log(f"Queued {n_added} session(s) for compute after the current job ({len(self._compute_queue)} waiting).")
+                self.statusBar().showMessage(f"Queued {n_added} session(s) ({len(self._compute_queue)} waiting)", 4000)
+                queue_bit = f" (+{len(self._compute_queue)} queued)"
+                if self._job_name:
+                    self.job_progress_label.setText(f"Running: {self._job_name}{queue_bit}...")
+            elif n_skipped:
+                self.log("Selected session(s) are already computing or queued; nothing new added.")
+                self.statusBar().showMessage("Already computing or queued", 3000)
+            return
+
         n = len(resolved)
         if n == 1:
             fname = resolved[0].get("filename") or Path(str(resolved[0].get("xdf_path") or resolved[0].get("path"))).name
@@ -612,14 +720,26 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             done_ok = f"Finished computing {n} sessions."
             done_cancel = f"Compute cancelled for {n} sessions."
 
+        self._active_compute_keys = {k for k in (self._compute_record_key(r) for r in resolved) if k}
+
         def _work(progress: Callable[..., None]) -> Any:
             return self.service.compute_sessions(resolved, progress=progress, cancel_event=self._cancel_event)
 
         def _done(_result: Any) -> None:
-            self.log(done_cancel if self._last_job_cancelled else done_ok)
+            self._active_compute_keys.clear()
+            if self._last_job_cancelled:
+                n_dropped = len(self._compute_queue)
+                self._compute_queue.clear()
+                self.log(done_cancel)
+                if n_dropped:
+                    self.log(f"Dropped {n_dropped} queued compute session(s) after cancel.")
+            else:
+                self.log(done_ok)
             self.reload_catalogs()
+            if not self._last_job_cancelled and self._compute_queue:
+                QTimer.singleShot(0, self._drain_compute_queue)
 
-        self._run_job(job_label, _work, _done, poll_catalog=True, cancelable=True)
+        self._run_job(job_label, _work, _done, poll_catalog=True, cancelable=True, allow_compute_enqueue=True)
 
 
     def on_process_sessions(self) -> None:
@@ -730,6 +850,9 @@ class PhoOfflineDataManagerWindow(QMainWindow):
 
 def launch_offline_data_manager(paths: Optional[AppPaths] = None, config_yaml: Optional[Union[str, Path]] = None, discover_on_start: bool = False, block: bool = True) -> PhoOfflineDataManagerWindow:
     """Launch the Pho Offline Data Manager desktop application."""
+    # Pin Qt binding before any later pyqtgraph / Batch Lab import can pull PyQt6.
+    import phoofflineeeganalysis.batch_lab._qt_env  # noqa: F401
+
     app = QApplication.instance()
     created_app = False
     if app is None:

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from PyQt5.QtCore import QPoint, QSize, Qt, pyqtSignal
 from PyQt5.QtWidgets import (
@@ -27,6 +27,14 @@ from PyQt5.QtWidgets import (
 
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
 from phoofflineeeganalysis.offline_data_manager.ui.sample_data import SAMPLE_ANCHOR_DAY, sample_day_records
+
+
+def _ensure_detail_utc_day(day_date: datetime) -> datetime:
+    if day_date.tzinfo is None:
+        day_date = day_date.replace(tzinfo=timezone.utc)
+    else:
+        day_date = day_date.astimezone(timezone.utc)
+    return day_date.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 class _ComputePushButton(QPushButton):
@@ -193,6 +201,7 @@ class DayDetailPanel(QFrame):
     computeSessionRequested = pyqtSignal(object, bool)  # (records: List[Dict[str, Any]], open_options: bool)
     openInTimelineRequested = pyqtSignal(object)  # Dict[str, Any] (legacy single-session signal)
     openSessionsInTimelineRequested = pyqtSignal(list, str)  # (records: List[Dict[str, Any]], mode: 'append' | 'replace')
+    openBatchLabRequested = pyqtSignal(list)  # records: List[Dict[str, Any]]
     statusMessage = pyqtSignal(str, int)
 
     _TABS: Tuple[Tuple[str, str], ...] = (
@@ -210,9 +219,11 @@ class DayDetailPanel(QFrame):
         self.setMinimumWidth(310)
 
         self._current_day: Optional[datetime] = None
+        self._current_days: List[datetime] = []
         self._all_records: List[Dict[str, Any]] = []
         self._active_tab: str = "all"
         self._job_running: bool = False
+        self._allow_compute_enqueue: bool = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(DesignTokens.Spacing.LG, DesignTokens.Spacing.LG, DesignTokens.Spacing.LG, DesignTokens.Spacing.LG)
@@ -265,7 +276,7 @@ class DayDetailPanel(QFrame):
 
         self.btn_open_day_timeline = QPushButton("Open Day", self)
         self.btn_open_day_timeline.setEnabled(False)
-        self.btn_open_day_timeline.setToolTip("LMB: Add/merge all EEG sessions from this day into pyPhoTimeline\nShift+LMB: Replace timeline with all EEG sessions from this day")
+        self.btn_open_day_timeline.setToolTip("LMB: Add/merge all EEG sessions from the selected day(s) into pyPhoTimeline\nShift+LMB: Replace timeline with all EEG sessions from the selected day(s)")
         self.btn_open_day_timeline.clicked.connect(self._on_open_day_timeline_clicked)
         sec_row.addWidget(self.btn_open_day_timeline)
         root.addLayout(sec_row)
@@ -276,34 +287,67 @@ class DayDetailPanel(QFrame):
         self.btn_compute = _ComputePushButton("Compute", self)
         self.btn_compute.setObjectName("ComputeButton")
         self.btn_compute.setEnabled(False)
-        self.btn_compute.setToolTip("LMB: Compute selected .xdf session(s) with current options\nAlt+LMB: Open Computation Options panel")
+        self.btn_compute.setToolTip("LMB: Compute selected .xdf session(s), or all EEG sessions in the selected day(s) if none selected\nAlt+LMB: Open Computation Options panel")
         self.btn_compute.computeClicked.connect(self._on_compute_clicked)
         cta_row.addWidget(self.btn_compute)
 
         self.btn_open_timeline = QPushButton("Open in Timeline", self)
         self.btn_open_timeline.setObjectName("PrimaryButton")
         self.btn_open_timeline.setEnabled(False)
-        self.btn_open_timeline.setToolTip("LMB: Add/merge selected EEG session(s) (or whole day if none selected) into pyPhoTimeline\nShift+LMB: Replace running timeline with selection")
+        self.btn_open_timeline.setToolTip("LMB: Add/merge selected EEG session(s) (or all in selected day(s) if none selected) into pyPhoTimeline\nShift+LMB: Replace running timeline with selection")
         self.btn_open_timeline.clicked.connect(self._on_open_timeline_clicked)
         cta_row.addWidget(self.btn_open_timeline, stretch=1)
+
+        self.btn_open_batch_lab = QPushButton("Batch Lab", self)
+        self.btn_open_batch_lab.setEnabled(False)
+        self.btn_open_batch_lab.setToolTip("Open selected EEG session(s) (or all EEG in selected day(s)) in the Batch Analysis Lab for cross-session results")
+        self.btn_open_batch_lab.clicked.connect(self._on_open_batch_lab_clicked)
+        cta_row.addWidget(self.btn_open_batch_lab)
         root.addLayout(cta_row)
 
 
-    def set_job_running(self, running: bool) -> None:
+    def set_job_running(self, running: bool, *, allow_compute_enqueue: bool = False) -> None:
         self._job_running = bool(running)
+        self._allow_compute_enqueue = bool(allow_compute_enqueue) and bool(running)
         self._update_action_states()
 
 
-    def set_day_records(self, day: Optional[datetime], records: List[Dict[str, Any]]) -> None:
-        self._current_day = day
-        self._all_records = list(records)
-        if day is None:
-            self.day_header_label.setText("Select a day")
+    def set_day_records(self, day: Optional[datetime] = None, records: Optional[List[Dict[str, Any]]] = None, *, days: Optional[Sequence[datetime]] = None) -> None:
+        if days is not None:
+            normalized = [_ensure_detail_utc_day(d) for d in days if isinstance(d, datetime)]
+        elif day is not None:
+            normalized = [_ensure_detail_utc_day(day)]
         else:
-            n_sess = sum(1 for r in self._all_records if r.get("kind") == "session")
-            n_media = len(self._all_records) - n_sess
-            self.day_header_label.setText(f"{day.strftime('%Y-%m-%d')} — {n_sess} session(s), {n_media} media")
+            normalized = []
+        normalized = sorted(normalized, key=lambda d: d.timestamp())
+        self._current_days = normalized
+        self._current_day = normalized[-1] if normalized else None
+        self._all_records = list(records or [])
+        n_sess = sum(1 for r in self._all_records if r.get("kind") == "session")
+        n_media = len(self._all_records) - n_sess
+        self.day_header_label.setText(self._format_days_header(normalized, n_sess, n_media))
         self._rebuild_list()
+
+
+    @staticmethod
+    def _format_days_header(days: Sequence[datetime], n_sess: int, n_media: int) -> str:
+        suffix = f"{n_sess} session(s), {n_media} media"
+        if not days:
+            return "Select a day"
+        if len(days) == 1:
+            return f"{days[0].strftime('%Y-%m-%d')} — {suffix}"
+        first, last = days[0], days[-1]
+        contiguous = True
+        for idx in range(1, len(days)):
+            delta = (days[idx].date() - days[idx - 1].date()).days
+            if delta != 1:
+                contiguous = False
+                break
+        ## END for idx in range(1, len(days))...
+
+        if contiguous:
+            return f"{first.strftime('%Y-%m-%d')} → {last.strftime('%Y-%m-%d')} ({len(days)} days) — {suffix}"
+        return f"{len(days)} days selected — {suffix}"
 
 
     def _on_tab_selected(self, tab_key: str) -> None:
@@ -369,6 +413,16 @@ class DayDetailPanel(QFrame):
         return [r for r in self._all_records if r.get("kind") == "session"]
 
 
+    def compute_target_eeg_records(self) -> List[Dict[str, Any]]:
+        """EEG sessions for Compute: explicit multi/single selection, else all day EEG when nothing is selected."""
+        sel_eeg = self.selected_eeg_records()
+        if sel_eeg:
+            return sel_eeg
+        if not self.selected_records():
+            return self.day_eeg_records()
+        return []
+
+
     def _emit_open_sessions(self, records: List[Dict[str, Any]], mode: str = "append") -> None:
         eeg_recs = [r for r in records if isinstance(r, dict) and r.get("kind") == "session"]
         if not eeg_recs:
@@ -394,33 +448,61 @@ class DayDetailPanel(QFrame):
         sel_all = self.selected_records()
         sel_eeg = self.selected_eeg_records()
         day_eeg = self.day_eeg_records()
+        compute_targets = self.compute_target_eeg_records()
         rec = self.selected_record()
         has_rec = rec is not None
         n_eeg = len(sel_eeg)
+        n_compute = len(compute_targets)
+        using_day_fallback = n_eeg == 0 and n_compute > 0
 
         self.btn_reveal.setEnabled(has_rec)
         self.btn_copy_path.setEnabled(has_rec)
-        self.btn_compute.setEnabled(n_eeg >= 1 and not self._job_running)
-        self.btn_compute.setText(f"Compute {n_eeg}" if n_eeg > 1 else "Compute")
+        can_compute = n_compute >= 1 and (not self._job_running or self._allow_compute_enqueue)
+        self.btn_compute.setEnabled(can_compute)
+        queue_mode = bool(self._allow_compute_enqueue and n_compute >= 1)
+        if queue_mode and using_day_fallback and n_compute > 1:
+            self.btn_compute.setText(f"Queue All ({n_compute})")
+        elif queue_mode and n_compute > 1:
+            self.btn_compute.setText(f"Queue {n_compute}")
+        elif queue_mode:
+            self.btn_compute.setText("Queue")
+        elif using_day_fallback and n_compute > 1:
+            self.btn_compute.setText(f"Compute All ({n_compute})")
+        elif n_compute > 1:
+            self.btn_compute.setText(f"Compute {n_compute}")
+        else:
+            self.btn_compute.setText("Compute")
         n_gap_sessions = 0
         n_gap_stages = 0
-        for r in sel_eeg:
+        for r in compute_targets:
             missing = list(r.get("missing_computations") or [])
             stale = list(r.get("stale_computations") or [])
             gaps = len(missing) + len(stale)
             if gaps:
                 n_gap_sessions += 1
                 n_gap_stages += gaps
-        ## END for r in sel_eeg...
+        ## END for r in compute_targets...
 
-        if n_gap_stages > 0:
-            self.btn_compute.setToolTip(f"LMB: Compute {n_gap_stages} missing/stale stage(s) across {n_gap_sessions} session(s)\nAlt+LMB: Open Computation Options panel")
+        if queue_mode:
+            self.btn_compute.setToolTip(f"LMB: Add {n_compute} session(s) to the active compute queue\nAlt+LMB: Open Computation Options panel")
+        elif n_gap_stages > 0:
+            scope = "day" if using_day_fallback else "selected"
+            self.btn_compute.setToolTip(f"LMB: Compute {n_gap_stages} missing/stale stage(s) across {n_gap_sessions} {scope} session(s)\nAlt+LMB: Open Computation Options panel")
+        elif using_day_fallback:
+            scope = "selected days" if len(self._current_days) > 1 else "this day"
+            self.btn_compute.setToolTip(f"LMB: Compute all {n_compute} EEG session(s) on {scope}\nAlt+LMB: Open Computation Options panel")
         else:
             self.btn_compute.setToolTip("LMB: Compute selected .xdf session(s) with current options\nAlt+LMB: Open Computation Options panel")
 
         has_day_eeg = len(day_eeg) > 0
+        multi_days = len(self._current_days) > 1
         self.btn_open_day_timeline.setEnabled(has_day_eeg)
-        self.btn_open_day_timeline.setText(f"Open Day ({len(day_eeg)})" if has_day_eeg else "Open Day")
+        if not has_day_eeg:
+            self.btn_open_day_timeline.setText("Open Days" if multi_days else "Open Day")
+        elif multi_days:
+            self.btn_open_day_timeline.setText(f"Open Days ({len(day_eeg)})")
+        else:
+            self.btn_open_day_timeline.setText(f"Open Day ({len(day_eeg)})")
 
         if n_eeg > 1:
             self.btn_open_timeline.setEnabled(True)
@@ -435,12 +517,26 @@ class DayDetailPanel(QFrame):
             self.btn_open_timeline.setEnabled(False)
             self.btn_open_timeline.setText("Open in Timeline")
 
+        batch_targets = compute_targets
+        self.btn_open_batch_lab.setEnabled(len(batch_targets) >= 1)
+        if len(batch_targets) > 1:
+            self.btn_open_batch_lab.setText(f"Batch Lab ({len(batch_targets)})")
+        else:
+            self.btn_open_batch_lab.setText("Batch Lab")
+
+
+    def _on_open_batch_lab_clicked(self) -> None:
+        targets = self.compute_target_eeg_records()
+        if not targets:
+            return
+        self.openBatchLabRequested.emit(list(targets))
+
 
     def _on_compute_clicked(self, open_options: bool) -> None:
-        sel_eeg = self.selected_eeg_records()
-        if not sel_eeg:
+        targets = self.compute_target_eeg_records()
+        if not targets:
             return
-        self.computeSessionRequested.emit(list(sel_eeg), bool(open_options))
+        self.computeSessionRequested.emit(list(targets), bool(open_options))
 
 
     def _on_open_day_timeline_clicked(self) -> None:
@@ -482,10 +578,13 @@ class DayDetailPanel(QFrame):
 
         menu = _AltAwareMenu(self)
         if is_eeg:
-            compute_lbl = f"Compute {len(target_eeg)}\tAlt+Click: Options" if len(target_eeg) > 1 else "Compute\tAlt+Click: Options"
+            if self._allow_compute_enqueue:
+                compute_lbl = f"Queue {len(target_eeg)}\tAlt+Click: Options" if len(target_eeg) > 1 else "Queue\tAlt+Click: Options"
+            else:
+                compute_lbl = f"Compute {len(target_eeg)}\tAlt+Click: Options" if len(target_eeg) > 1 else "Compute\tAlt+Click: Options"
             act_compute = menu.addAction(compute_lbl)
-            act_compute.setEnabled(not self._job_running)
-            act_compute.setToolTip("LMB: Compute with current options | Alt+LMB: Open Computation Options")
+            act_compute.setEnabled((not self._job_running) or self._allow_compute_enqueue)
+            act_compute.setToolTip("LMB: Compute/queue with current options | Alt+LMB: Open Computation Options")
             act_compute.triggered.connect(
                 lambda _checked=False, recs=list(target_eeg): self.computeSessionRequested.emit(
                     recs,
@@ -501,13 +600,15 @@ class DayDetailPanel(QFrame):
             act_replace.triggered.connect(lambda _checked=False, recs=list(target_eeg): self._emit_open_sessions(recs, mode="replace"))
 
             if len(day_eeg) > 1:
-                act_open_day = menu.addAction(f"Open All Day Sessions in Timeline ({len(day_eeg)})")
+                sel_lbl = "Selection" if len(self._current_days) > 1 else "Day"
+                act_open_day = menu.addAction(f"Open All {sel_lbl} Sessions in Timeline ({len(day_eeg)})")
                 act_open_day.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="append"))
-                act_replace_day = menu.addAction(f"Replace Timeline with All Day Sessions ({len(day_eeg)})")
+                act_replace_day = menu.addAction(f"Replace Timeline with All {sel_lbl} Sessions ({len(day_eeg)})")
                 act_replace_day.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="replace"))
             menu.addSeparator()
         elif len(day_eeg) >= 1:
-            act_open_day = menu.addAction(f"Open All Day EEG Sessions in Timeline ({len(day_eeg)})")
+            sel_lbl = "Selection" if len(self._current_days) > 1 else "Day"
+            act_open_day = menu.addAction(f"Open All {sel_lbl} EEG Sessions in Timeline ({len(day_eeg)})")
             act_open_day.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="append"))
             menu.addSeparator()
 
@@ -527,9 +628,10 @@ class DayDetailPanel(QFrame):
             if not day_eeg:
                 return
             menu = QMenu(self)
-            act_all = menu.addAction(f"Open All Day Sessions in Timeline ({len(day_eeg)})")
+            sel_lbl = "Selection" if len(self._current_days) > 1 else "Day"
+            act_all = menu.addAction(f"Open All {sel_lbl} Sessions in Timeline ({len(day_eeg)})")
             act_all.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="append"))
-            act_rep = menu.addAction(f"Replace Timeline with All Day Sessions ({len(day_eeg)})")
+            act_rep = menu.addAction(f"Replace Timeline with All {sel_lbl} Sessions ({len(day_eeg)})")
             act_rep.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="replace"))
             menu.exec_(self.records_list.mapToGlobal(pos))
             return

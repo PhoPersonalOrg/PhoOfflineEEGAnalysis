@@ -6,11 +6,12 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Iterable, List, Optional, Sequence, Set, Tuple
 
-from PyQt5.QtCore import QDate, QDateTime, QRectF, Qt, pyqtSignal
-from PyQt5.QtGui import QPen
+from PyQt5.QtCore import QDate, QDateTime, QEvent, QRectF, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QMouseEvent, QPen
 from PyQt5.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCalendarWidget,
     QFrame,
@@ -29,19 +30,197 @@ from phoofflineeeganalysis.analysis.UI.CustomCalendarWidget import (
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
 
 
+def _qdate_to_utc_day(qdate: QDate) -> datetime:
+    return _ensure_utc_day(QDateTime(qdate).toPyDateTime().replace(tzinfo=timezone.utc))
+
+
+def _datetime_to_qdate(day: datetime) -> QDate:
+    return QDate(day.year, day.month, day.day)
+
+
+def _inclusive_qdate_span(a: QDate, b: QDate) -> Set[QDate]:
+    if a > b:
+        a, b = b, a
+    out: Set[QDate] = set()
+    cur = QDate(a)
+    while cur <= b:
+        out.add(QDate(cur))
+        cur = cur.addDays(1)
+    ## END while cur <= b...
+
+    return out
+
+
 class StyledMonthCalendar(CustomDataDisplayingCalendar):
-    """Subclass of ``CustomDataDisplayingCalendar`` adding crisp focus border and DesignTokens colors."""
+    """Subclass of ``CustomDataDisplayingCalendar`` with multi-day Ctrl/Shift selection and DesignTokens borders."""
+
+    daysSelectionChanged = pyqtSignal(list)  # sorted List[datetime] UTC midnights
 
     def __init__(self, datasource: Optional[CalendarDatasource] = None, parent: Optional[QWidget] = None, show_video_overlay: bool = True):
         super().__init__(datasource=datasource, parent=parent, show_video_overlay=show_video_overlay)
         self.setNavigationBarVisible(False)
         self.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
         self.setGridVisible(True)
+        today = self.selectedDate()
+        self._selected_days: Set[QDate] = {QDate(today)}
+        self._range_anchor: QDate = QDate(today)
+        self._suppress_base_day_signal: bool = False
+        # Cell clicks land on the internal QTableView, not on QCalendarWidget.mousePressEvent.
+        self._pending_view_click_mods: Optional[Qt.KeyboardModifiers] = None
+        self._pending_view_click_prev: Optional[QDate] = None
+        # Replace base selectionChanged handler so we emit multi-day updates ourselves.
+        try:
+            self.selectionChanged.disconnect(self._on_selection_changed)
+        except TypeError:
+            pass
+        self.selectionChanged.connect(self._on_styled_selection_changed)
+        self._install_view_click_filters()
+
+
+    def selected_days(self) -> List[QDate]:
+        return sorted(self._selected_days, key=lambda d: d.toJulianDay())
+
+
+    def selected_days_utc(self) -> List[datetime]:
+        return [_qdate_to_utc_day(d) for d in self.selected_days()]
+
+
+    def set_selected_days(self, days: Sequence[datetime], *, primary: Optional[datetime] = None) -> None:
+        qdates = {_datetime_to_qdate(d) for d in days if isinstance(d, datetime)}
+        if not qdates:
+            qdates = {self.selectedDate()}
+        self._selected_days = set(qdates)
+        if primary is not None:
+            primary_q = _datetime_to_qdate(primary)
+        else:
+            primary_q = max(self._selected_days, key=lambda d: d.toJulianDay())
+        if primary_q not in self._selected_days:
+            primary_q = next(iter(self.selected_days()))
+        self._range_anchor = QDate(primary_q)
+        self._suppress_base_day_signal = True
+        try:
+            self.setSelectedDate(primary_q)
+        finally:
+            self._suppress_base_day_signal = False
+        self.updateCells()
+        self._emit_days_selection_changed()
+
+
+    def apply_day_click(self, clicked: QDate, modifiers: Qt.KeyboardModifiers = Qt.NoModifier) -> None:
+        """Apply plain / Ctrl-toggle / Shift-range selection for *clicked* (used by mouse + tests)."""
+        clicked = QDate(clicked)
+        mods = modifiers
+        if mods & Qt.ShiftModifier:
+            self._selected_days = _inclusive_qdate_span(self._range_anchor, clicked)
+        elif mods & Qt.ControlModifier:
+            if clicked in self._selected_days:
+                if len(self._selected_days) > 1:
+                    self._selected_days.discard(clicked)
+                # else keep the last day selected
+            else:
+                self._selected_days.add(clicked)
+            self._range_anchor = QDate(clicked)
+        else:
+            self._selected_days = {clicked}
+            self._range_anchor = QDate(clicked)
+        if clicked not in self._selected_days:
+            # Ensure QCalendarWidget focus day remains one of the selected days.
+            keep = next(iter(self.selected_days()))
+            self._suppress_base_day_signal = True
+            try:
+                self.setSelectedDate(keep)
+            finally:
+                self._suppress_base_day_signal = False
+        else:
+            self._suppress_base_day_signal = True
+            try:
+                self.setSelectedDate(clicked)
+            finally:
+                self._suppress_base_day_signal = False
+        self.updateCells()
+        self._emit_days_selection_changed()
+
+
+    def _install_view_click_filters(self) -> None:
+        """Listen on the internal calendar table viewport where day-cell clicks actually arrive."""
+        for view in self.findChildren(QAbstractItemView):
+            view.viewport().installEventFilter(self)
+        ## END for view in self.findChildren(QAbstractItemView)...
+
+
+    def eventFilter(self, obj, event) -> bool:
+        # QCalendarWidget routes day clicks to an internal view; capture modifiers here.
+        if event is not None and event.type() == QEvent.MouseButtonPress and isinstance(event, QMouseEvent) and event.button() == Qt.LeftButton:
+            mods = event.modifiers()
+            self._pending_view_click_mods = mods
+            self._pending_view_click_prev = QDate(self.selectedDate())
+            # Only Ctrl needs a deferred finish: same-day Ctrl+click does not emit selectionChanged.
+            # Do NOT defer plain/Shift clicks — a premature finish would re-apply the old selectedDate
+            # (often "today") before the view updates and jump the month page back.
+            if mods & Qt.ControlModifier:
+                QTimer.singleShot(0, self._finish_pending_ctrl_same_day_click)
+        return super().eventFilter(obj, event)
+
+
+    def _finish_pending_ctrl_same_day_click(self) -> None:
+        mods = self._pending_view_click_mods
+        prev = self._pending_view_click_prev
+        self._pending_view_click_mods = None
+        self._pending_view_click_prev = None
+        if mods is None or not (mods & Qt.ControlModifier):
+            return
+        clicked = QDate(self.selectedDate())
+        # selectionChanged already applied Ctrl-toggle when the focus day changed.
+        if prev is not None and clicked != prev:
+            return
+        self.apply_day_click(clicked, modifiers=mods)
+
+
+    def mousePressEvent(self, event) -> None:
+        # Fallback if a press somehow hits the calendar frame instead of the inner view.
+        if event is None or event.button() != Qt.LeftButton:
+            super().mousePressEvent(event)
+            return
+        mods = event.modifiers()
+        self._suppress_base_day_signal = True
+        try:
+            # Strip Ctrl/Shift so the base widget actually changes selectedDate to the clicked cell.
+            if mods & (Qt.ControlModifier | Qt.ShiftModifier):
+                plain = QMouseEvent(event.type(), event.localPos(), event.windowPos(), event.screenPos(), event.button(), event.buttons(), Qt.NoModifier)
+                plain.setTimestamp(event.timestamp())
+                super().mousePressEvent(plain)
+            else:
+                super().mousePressEvent(event)
+        finally:
+            self._suppress_base_day_signal = False
+        self.apply_day_click(self.selectedDate(), modifiers=mods)
+
+
+    def _on_styled_selection_changed(self) -> None:
+        if self._suppress_base_day_signal:
+            self.updateCells()
+            return
+        mods = self._pending_view_click_mods
+        if mods is None:
+            mods = QApplication.keyboardModifiers()
+        # Clear pending so the deferred same-day finish does not double-apply after a date change.
+        if self._pending_view_click_prev is not None and QDate(self.selectedDate()) != self._pending_view_click_prev:
+            self._pending_view_click_mods = None
+            self._pending_view_click_prev = None
+        self.apply_day_click(self.selectedDate(), modifiers=mods)
+
+
+    def _emit_days_selection_changed(self) -> None:
+        days_utc = self.selected_days_utc()
+        self.daysSelectionChanged.emit(days_utc)
+        primary = _qdate_to_utc_day(self.selectedDate()) if days_utc else None
+        # Keep legacy single-day signal for callers that still listen to daySelectionChanged.
+        self.daySelectionChanged.emit(primary)
 
 
     def paintCell(self, painter, rect, date) -> None:
         super().paintCell(painter, rect, date)
-        if date == self.selectedDate():
+        if date in self._selected_days:
             painter.save()
             pen = QPen(DesignTokens.calendar_selection_border_qcolor(), 2.0)
             painter.setPen(pen)
@@ -53,7 +232,8 @@ class StyledMonthCalendar(CustomDataDisplayingCalendar):
 class MonthCalendarPanel(QFrame):
     """Center workspace hosting month navigation, status/modality legend strip, and ``StyledMonthCalendar``."""
 
-    daySelected = pyqtSignal(object)  # datetime UTC midnight or None
+    daySelected = pyqtSignal(object)  # datetime UTC midnight or None (primary/clicked day)
+    daysSelected = pyqtSignal(list)  # sorted List[datetime] UTC midnights
 
     def __init__(self, datasource: Optional[CalendarDatasource] = None, parent: Optional[QWidget] = None, show_media_overlay: bool = True):
         super().__init__(parent=parent)
@@ -89,6 +269,7 @@ class MonthCalendarPanel(QFrame):
 
         self.calendar = StyledMonthCalendar(datasource=datasource, parent=self, show_video_overlay=show_media_overlay)
         self.calendar.daySelectionChanged.connect(self.daySelected.emit)
+        self.calendar.daysSelectionChanged.connect(self.daysSelected.emit)
         self.calendar.currentPageChanged.connect(self._on_page_changed)
         root.addWidget(self.calendar, stretch=1)
 
@@ -166,7 +347,7 @@ class MonthCalendarPanel(QFrame):
 
     def _on_today(self) -> None:
         today = QDate.currentDate()
-        self.calendar.setSelectedDate(today)
+        self.set_selected_days([_qdate_to_utc_day(today)])
         self.calendar.setCurrentPage(today.year(), today.month())
         self._refresh_month_header()
 
@@ -183,13 +364,24 @@ class MonthCalendarPanel(QFrame):
 
 
     def selected_day_utc(self) -> datetime:
-        return _ensure_utc_day(QDateTime(self.calendar.selectedDate()).toPyDateTime().replace(tzinfo=timezone.utc))
+        return _qdate_to_utc_day(self.calendar.selectedDate())
+
+
+    def selected_days_utc(self) -> List[datetime]:
+        return self.calendar.selected_days_utc()
 
 
     def set_selected_day(self, day: datetime) -> None:
-        qdate = QDate(day.year, day.month, day.day)
-        self.calendar.setSelectedDate(qdate)
+        self.set_selected_days([day], primary=day)
         self.calendar.setCurrentPage(day.year, day.month)
+        self._refresh_month_header()
+
+
+    def set_selected_days(self, days: Sequence[datetime], *, primary: Optional[datetime] = None) -> None:
+        self.calendar.set_selected_days(days, primary=primary)
+        if days:
+            focus = primary if primary is not None else max(days, key=lambda d: d.timestamp() if d.tzinfo else d.replace(tzinfo=timezone.utc).timestamp())
+            self.calendar.setCurrentPage(focus.year, focus.month)
         self._refresh_month_header()
 
 

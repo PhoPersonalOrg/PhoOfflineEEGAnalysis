@@ -32,6 +32,9 @@ DEFAULT_PROCESS_DEFAULTS: Dict[str, Any] = {
     "computation_recipe": dict(DEFAULT_COMPUTATION_RECIPE),
 }
 
+# Same fallback used by ``main_analyze_run.pickled_data_path`` / session_catalog defaults.
+DEFAULT_PICKLED_DATA_PATH = Path(r"E:/Dropbox (Personal)/Databases/AnalysisData/MNE_preprocessed/PICKLED_COLLECTION")
+
 
 def _deep_merge_process_defaults(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
     """Merge process_defaults with nested ``computation_recipe`` deep-merge."""
@@ -375,6 +378,23 @@ class AppPaths:
         return [path for path in self.lab_recorder_dirs if path.exists() and path.is_dir()]
 
 
+    def resolved_pickled_data_path(self) -> Path:
+        """Pickled / analysis-cache root used by compute + Batch Lab artifact loading.
+
+        Prefer configured ``pickled_data_path``; otherwise fall back to the same
+        Dropbox ``PICKLED_COLLECTION`` root that ``main_analyze_run`` writes into,
+        so Batch Lab can find artifacts after Ensure Computed.
+        """
+        if self.pickled_data_path is not None:
+            return Path(self.pickled_data_path)
+        return Path(DEFAULT_PICKLED_DATA_PATH)
+
+
+    def resolved_computation_cache_root(self) -> Path:
+        """``{pickled}/computation_cache`` — node_cache + batch_artifacts live here."""
+        return self.resolved_pickled_data_path().joinpath("computation_cache")
+
+
     def resolved_session_catalog_path(self) -> Path:
         """Resolve the SQLite path for ``SessionCatalog``."""
         if self.session_catalog_path is not None:
@@ -408,6 +428,7 @@ class AppPaths:
 __all__ = [
     "DEFAULT_COMPUTATION_RECIPE",
     "DEFAULT_PROCESS_DEFAULTS",
+    "DEFAULT_PICKLED_DATA_PATH",
     "AppPaths",
     "default_repo_root",
     "default_paths_yaml",

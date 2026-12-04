@@ -33,13 +33,15 @@ def test_day_detail_multi_select_and_open_all_day(tmp_path: Path, monkeypatch) -
     panel = win.day_detail_panel
     assert panel.records_list.selectionMode() == QAbstractItemView.ExtendedSelection
 
-    # With 0 rows selected on a day with 2 EEG sessions, both 'Open All (2) in Timeline' and 'Open Day (2)' are enabled
+    # With 0 rows selected on a day with 2 EEG sessions, Timeline + Compute All day are enabled
     panel.records_list.clearSelection()
     panel.records_list.setCurrentItem(None)
     app.processEvents()
     assert panel.btn_open_timeline.isEnabled()
     assert "2" in panel.btn_open_timeline.text()
     assert panel.btn_open_day_timeline.isEnabled()
+    assert panel.btn_compute.isEnabled()
+    assert panel.btn_compute.text() == "Compute All (2)"
 
     captured_calls: list[tuple[list[str], str]] = []
 
@@ -50,12 +52,25 @@ def test_day_detail_multi_select_and_open_all_day(tmp_path: Path, monkeypatch) -
 
     monkeypatch.setattr(svc, "open_sessions_in_timeline", _fake_open_sessions)
 
+    computed_batches: list[list[str]] = []
+
+    def _fake_start_compute(records):
+        computed_batches.append([r["filename"] for r in records])
+
+    monkeypatch.setattr(win, "_start_compute_sessions", _fake_start_compute)
+
     # 1) Clicking primary Open button with nothing selected opens ALL 2 EEG sessions of the day
     QTest.mouseClick(panel.btn_open_timeline, Qt.LeftButton, Qt.NoModifier)
     app.processEvents()
     assert len(captured_calls) == 1
     assert len(captured_calls[0][0]) == 2
     assert captured_calls[0][1] == "append"
+
+    # 1b) Compute with nothing selected targets all day EEG sessions
+    QTest.mouseClick(panel.btn_compute, Qt.LeftButton, Qt.NoModifier)
+    app.processEvents()
+    assert len(computed_batches) == 1
+    assert len(computed_batches[0]) == 2
 
     # 2) Multi-select both EEG session rows in records_list -> 'Open 2 in Timeline'
     eeg_rows = []
@@ -148,6 +163,72 @@ def test_day_detail_multi_select_compute(tmp_path: Path, monkeypatch) -> None:
     ctx_menu = panel.build_context_menu_for_record(panel.selected_eeg_records()[0])
     texts = [a.text() for a in ctx_menu.actions() if not a.isSeparator()]
     assert any(t.startswith("Compute 2") for t in texts)
+
+    win.close()
+    app.processEvents()
+
+
+def test_compute_queue_while_job_running(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    svc = build_populated_sample_service(tmp_path)
+    win = PhoOfflineDataManagerWindow(service=svc, auto_select_latest_day=False)
+    win.show()
+    win.calendar_panel.set_selected_day(SAMPLE_ANCHOR_DAY)
+    win._on_day_selected(SAMPLE_ANCHOR_DAY)
+    app.processEvents()
+
+    panel = win.day_detail_panel
+    eeg_recs = []
+    for row_idx in range(panel.records_list.count()):
+        it = panel.records_list.item(row_idx)
+        rec = it.data(Qt.UserRole)
+        if isinstance(rec, dict) and rec.get("kind") == "session":
+            xdf_path = Path(str(rec.get("xdf_path") or rec.get("path")))
+            xdf_path.parent.mkdir(parents=True, exist_ok=True)
+            if not xdf_path.is_file():
+                xdf_path.write_bytes(b"XDF:")
+            eeg_recs.append(rec)
+    ## END for row_idx in range(panel.records_list.count())...
+
+    assert len(eeg_recs) == 2
+
+    # Simulate an active compute job that allows enqueue
+    win._active_thread = object()  # type: ignore[assignment]
+    win._allow_compute_enqueue = True
+    win._active_compute_keys = {win._compute_record_key(eeg_recs[0])}
+    win._job_name = "Compute 1 sessions"
+    panel.set_job_running(True, allow_compute_enqueue=True)
+    app.processEvents()
+
+    assert panel.btn_compute.isEnabled()
+    assert panel.btn_compute.text().startswith("Queue")
+
+    win._start_compute_sessions([eeg_recs[1]])
+    assert len(win._compute_queue) == 1
+    assert win._compute_record_key(win._compute_queue[0]) == win._compute_record_key(eeg_recs[1])
+
+    # Duplicate enqueue is ignored
+    win._start_compute_sessions([eeg_recs[1]])
+    assert len(win._compute_queue) == 1
+
+    # Active session is not re-queued
+    win._start_compute_sessions([eeg_recs[0]])
+    assert len(win._compute_queue) == 1
+
+    win._active_thread = None
+    win._allow_compute_enqueue = False
+    win._last_job_cancelled = False
+    started: list[list[str]] = []
+    original_start = win._start_compute_sessions
+
+    def _drain_start(records):
+        started.append([r["filename"] for r in records])
+
+    win._start_compute_sessions = _drain_start  # type: ignore[method-assign]
+    win._drain_compute_queue()
+    assert len(started) == 1
+    assert started[0] == [eeg_recs[1]["filename"]]
+    win._start_compute_sessions = original_start  # type: ignore[method-assign]
 
     win.close()
     app.processEvents()

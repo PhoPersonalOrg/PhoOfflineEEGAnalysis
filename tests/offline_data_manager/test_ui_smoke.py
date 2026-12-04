@@ -157,7 +157,15 @@ def test_compute_button_and_context_menu_lmb_vs_alt_lmb(tmp_path: Path, monkeypa
     app.processEvents()
 
     panel = win.day_detail_panel
-    assert not panel.btn_compute.isEnabled()
+    # No selection on a day with EEG sessions -> Compute All enabled (whole-day fallback)
+    panel.records_list.clearSelection()
+    panel.records_list.setCurrentItem(None)
+    app.processEvents()
+    day_eeg = panel.day_eeg_records()
+    assert len(day_eeg) >= 1
+    assert panel.btn_compute.isEnabled()
+    if len(day_eeg) > 1:
+        assert panel.btn_compute.text() == f"Compute All ({len(day_eeg)})"
 
     # Selecting a media row (row 1 is webcam video) keeps Compute disabled
     panel.records_list.setCurrentRow(1)
@@ -171,6 +179,7 @@ def test_compute_button_and_context_menu_lmb_vs_alt_lmb(tmp_path: Path, monkeypa
     panel.records_list.setCurrentRow(0)
     app.processEvents()
     assert panel.btn_compute.isEnabled()
+    assert panel.btn_compute.text() == "Compute"
 
     opened_options_targets = []
 

@@ -345,6 +345,12 @@ class OfflineDataManagerService:
         from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_goals, recipe_from_process_defaults
 
         recipe = recipe_from_process_defaults(merged)
+        force_goals = merged.get("force_computation_goals")
+        if force_goals is not None and not isinstance(force_goals, list):
+            force_goals = list(force_goals)
+        # Keep compute writes + Batch Lab reads on the same computation_cache root
+        # (main_analyze_run defaults to Dropbox PICKLED_COLLECTION when unset).
+        cache_root = Path(merged["cache_root"]) if merged.get("cache_root") else self.paths.resolved_computation_cache_root()
         result = SpectogramPlottingHelper.process_XDFs_main(
             n_most_recent_sessions_to_preprocess=merged.get("n_most_recent_sessions_to_preprocess"),
             should_write_final_merged_eeg_fif=bool(merged.get("should_write_final_merged_eeg_fif", True)),
@@ -353,6 +359,7 @@ class OfflineDataManagerService:
             should_load_preprocessed=bool(merged.get("should_load_preprocessed", False)),
             use_computation_cache=bool(merged.get("use_computation_cache", True)),
             use_mtime_in_cache_key=bool(merged.get("use_mtime_in_cache_key", False)),
+            cache_root=cache_root,
             absolute_max_workers=int(merged.get("absolute_max_workers") or 2),
             session_catalog=self.session_catalog,
             use_session_catalog=True,
@@ -361,6 +368,7 @@ class OfflineDataManagerService:
             cancel_event=cancel_event,
             computation_recipe=recipe,
             computation_goals=list(effective_goals(recipe)),
+            force_computation_goals=force_goals,
         )
         if bool(merged.get("warm_timeline_bundles", True)) and not (cancel_event is not None and cancel_event.is_set()):
             try:
@@ -468,7 +476,14 @@ class OfflineDataManagerService:
 
     def day_records(self, day: datetime, *, modality_filters: Optional[Iterable[str]] = None, include_duplicates: bool = False) -> List[Dict[str, Any]]:
         """Return chronologically sorted normalized session + media dicts for *day* (UTC calendar date)."""
-        target_day = _ensure_utc_day(day)
+        return self.records_for_days([day], modality_filters=modality_filters, include_duplicates=include_duplicates)
+
+
+    def records_for_days(self, days: Sequence[datetime], *, modality_filters: Optional[Iterable[str]] = None, include_duplicates: bool = False) -> List[Dict[str, Any]]:
+        """Return chronologically sorted session + media dicts for one or more UTC calendar days."""
+        target_days = {_ensure_utc_day(d) for d in days if isinstance(d, datetime)}
+        if not target_days:
+            return []
         cal = self.calendar_payload(modality_filters=modality_filters, include_duplicates=include_duplicates, build_datasource=False)
         sessions_df: pd.DataFrame = cal["sessions_df"]
         media_df: pd.DataFrame = cal["media_df"]
@@ -478,10 +493,18 @@ class OfflineDataManagerService:
         recipe = recipe_from_process_defaults(self.paths.process_defaults)
         n_required = len(effective_goals(recipe))
 
+        def _day_in_selection(v) -> bool:
+            if pd.isna(v):
+                return False
+            try:
+                return _ensure_utc_day(v.to_pydatetime() if hasattr(v, "to_pydatetime") else v) in target_days
+            except Exception:
+                return False
+
         records: List[Dict[str, Any]] = []
         if len(sessions_df) > 0 and "recording_day_date" in sessions_df.columns:
             s_days = pd.to_datetime(sessions_df["recording_day_date"], utc=True, errors="coerce")
-            s_mask = s_days.map(lambda v: _ensure_utc_day(v.to_pydatetime()) == target_day if pd.notna(v) else False)
+            s_mask = s_days.map(_day_in_selection)
             for row in sessions_df.loc[s_mask].itertuples():
                 rec_dt = getattr(row, "recording_datetime", None)
                 if isinstance(rec_dt, pd.Timestamp):
@@ -521,7 +544,7 @@ class OfflineDataManagerService:
 
         if len(media_df) > 0 and "recording_day_date" in media_df.columns:
             m_days = pd.to_datetime(media_df["recording_day_date"], utc=True, errors="coerce")
-            m_mask = m_days.map(lambda v: _ensure_utc_day(v.to_pydatetime()) == target_day if pd.notna(v) else False)
+            m_mask = m_days.map(_day_in_selection)
             for row in media_df.loc[m_mask].itertuples():
                 rec_dt = getattr(row, "recording_datetime", None)
                 if isinstance(rec_dt, pd.Timestamp):

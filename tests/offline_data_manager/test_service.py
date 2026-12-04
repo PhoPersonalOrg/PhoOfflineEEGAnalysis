@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from phoofflineeeganalysis.offline_data_manager.ui.sample_data import SAMPLE_ANCHOR_DAY, build_populated_sample_service
@@ -42,6 +43,26 @@ def test_service_stats_day_records_and_modality_filters(tmp_path: Path) -> None:
     assert online_flags["LabRecorder_Primary"] is True
     assert online_flags["UnmountedDrive_LabRecorder"] is False
     assert online_flags["OfflineDrive_EyeTrackerVR"] is False
+
+
+def test_service_records_for_days_unions_and_sorts(tmp_path: Path) -> None:
+    svc = build_populated_sample_service(tmp_path)
+    day_a = SAMPLE_ANCHOR_DAY  # 2026-11-12
+    day_b = datetime(2026, 11, 10, 0, 0, 0, tzinfo=timezone.utc)
+    union = svc.records_for_days([day_a, day_b])
+    single_a = svc.day_records(day_a)
+    single_b = svc.day_records(day_b)
+    assert len(union) == len(single_a) + len(single_b)
+    assert len(single_b) == 2  # 1 session + 1 eye video
+    assert len(single_a) == 5
+    # Chronological across both days
+    dts = [r["recording_datetime"] for r in union if r.get("recording_datetime") is not None]
+    assert dts == sorted(dts)
+    assert dts[0].date().isoformat() == "2026-11-10"
+    assert dts[-1].date().isoformat() == "2026-11-12"
+    # Wrapper equivalence
+    assert svc.day_records(day_a) == svc.records_for_days([day_a])
+    assert svc.records_for_days([]) == []
 
 
 def test_service_consolidate_dry_run_and_copy(tmp_path: Path) -> None:
