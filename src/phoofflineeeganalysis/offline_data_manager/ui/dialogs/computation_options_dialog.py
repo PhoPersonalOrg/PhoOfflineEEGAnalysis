@@ -20,6 +20,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from phoofflineeeganalysis.offline_data_manager.computation_recipe import default_required_goals, optional_registered_goals, recipe_from_process_defaults
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
 
 
@@ -30,7 +31,7 @@ class ComputationOptionsDialog(QDialog):
         super().__init__(parent=parent)
         self.setWindowTitle("Computation Options")
         self.setStyleSheet(DesignTokens.app_stylesheet())
-        self.resize(500, 340)
+        self.resize(560, 520)
 
         if target_records is not None:
             records = [r for r in target_records if isinstance(r, dict)]
@@ -120,6 +121,53 @@ class ComputationOptionsDialog(QDialog):
         self.workers_spin.setValue(int(options.get("absolute_max_workers") or 2))
         form.addRow("Max workers:", self.workers_spin)
 
+        recipe = recipe_from_process_defaults(options)
+        self.mask_bad_check = QCheckBox("Mask bad annotated times (global param)", self)
+        self.mask_bad_check.setChecked(bool((recipe.get("global_params") or {}).get("mask_bad_annotated_times", False)))
+        form.addRow("Params:", self.mask_bad_check)
+
+        recipe_card = QFrame(self)
+        recipe_card.setObjectName("SectionCard")
+        recipe_card.setAttribute(Qt.WA_StyledBackground, True)
+        recipe_lay = QVBoxLayout(recipe_card)
+        recipe_lay.setContentsMargins(DesignTokens.Spacing.MD, DesignTokens.Spacing.SM, DesignTokens.Spacing.MD, DesignTokens.Spacing.SM)
+        recipe_lay.setSpacing(4)
+        recipe_title = QLabel("Required computations", recipe_card)
+        recipe_title.setFont(DesignTokens.ui_font(10, bold=True))
+        recipe_lay.addWidget(recipe_title)
+        recipe_hint = QLabel("Default goals are always required. Enable extras to require additional registered nodes (marks previously complete sessions incomplete until computed).", recipe_card)
+        recipe_hint.setObjectName("MutedLabel")
+        recipe_hint.setWordWrap(True)
+        recipe_lay.addWidget(recipe_hint)
+
+        self._default_goal_checks: List[QCheckBox] = []
+        for nid in default_required_goals():
+            chk = QCheckBox(nid, recipe_card)
+            chk.setChecked(True)
+            chk.setEnabled(False)
+            chk.setToolTip("Always required (EEG_COMPUTATION_IDS_ORDERED)")
+            recipe_lay.addWidget(chk)
+            self._default_goal_checks.append(chk)
+        ## END for nid in default_required_goals()...
+
+        enabled_extras = set(str(x) for x in (recipe.get("extra_goals") or []))
+        self._extra_goal_checks: Dict[str, QCheckBox] = {}
+        try:
+            extras = list(optional_registered_goals())
+        except Exception:
+            extras = []
+        if extras:
+            extras_lbl = QLabel("Optional extras:", recipe_card)
+            extras_lbl.setObjectName("MutedLabel")
+            recipe_lay.addWidget(extras_lbl)
+            for nid in extras:
+                chk = QCheckBox(nid, recipe_card)
+                chk.setChecked(nid in enabled_extras)
+                recipe_lay.addWidget(chk)
+                self._extra_goal_checks[nid] = chk
+            ## END for nid in extras...
+
+        root.addWidget(recipe_card)
         root.addStretch(1)
 
         btn_row = QHBoxLayout()
@@ -157,12 +205,19 @@ class ComputationOptionsDialog(QDialog):
 
     def get_options(self) -> Dict[str, Any]:
         """Return updated computation option dictionary."""
+        extra_goals = [nid for nid, chk in self._extra_goal_checks.items() if chk.isChecked()]
         return {
             "should_write_final_merged_eeg_fif": self.write_fif_check.isChecked(),
             "use_computation_cache": self.use_cache_check.isChecked(),
             "use_mtime_in_cache_key": self.use_mtime_check.isChecked(),
             "should_load_preprocessed": self.load_preproc_check.isChecked(),
             "absolute_max_workers": self.workers_spin.value(),
+            "computation_recipe": {
+                "extra_goals": extra_goals,
+                "global_params": {
+                    "mask_bad_annotated_times": self.mask_bad_check.isChecked(),
+                },
+            },
         }
 
 

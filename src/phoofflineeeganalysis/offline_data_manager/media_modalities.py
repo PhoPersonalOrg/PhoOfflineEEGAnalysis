@@ -43,6 +43,7 @@ MODALITY_DISPLAY_LABELS: Dict[str, str] = {
 SESSION_STATUS_HEX: Dict[str, str] = {
     "discovered": "#6495ED",
     "computing": "#FFC107",
+    "partial": "#17A2B8",
     "computed": "#28A745",
     "exported": "#007BFF",
     "failed": "#DC3545",

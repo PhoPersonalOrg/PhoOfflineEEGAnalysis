@@ -46,6 +46,7 @@ timestamp_dt_column_names = ["created_at_dt", "first_timestamp_dt", "last_timest
 STATUS_COLORS = {
     "discovered": QColor(100, 149, 237, 120),  # cornflower
     "computing": QColor(255, 193, 7, 140),  # amber
+    "partial": QColor(23, 162, 184, 150),  # teal/cyan
     "computed": QColor(40, 167, 69, 140),  # green
     "exported": QColor(0, 123, 255, 150),  # blue
     "failed": QColor(220, 53, 69, 150),  # red

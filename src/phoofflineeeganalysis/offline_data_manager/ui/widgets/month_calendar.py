@@ -106,6 +106,7 @@ class MonthCalendarPanel(QFrame):
         status_items: Tuple[Tuple[str, str], ...] = (
             ("Discovered", DesignTokens.session_status_hex("discovered")),
             ("Computing", DesignTokens.session_status_hex("computing")),
+            ("Partial", DesignTokens.session_status_hex("partial")),
             ("Computed", DesignTokens.session_status_hex("computed")),
             ("Exported", DesignTokens.session_status_hex("exported")),
             ("Failed", DesignTokens.session_status_hex("failed")),

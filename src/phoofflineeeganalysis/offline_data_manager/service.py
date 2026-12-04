@@ -260,6 +260,8 @@ class OfflineDataManagerService:
 
     def update_compute_options(self, options: Dict[str, Any], *, persist: bool = True) -> Dict[str, Any]:
         """Update current computation options on ``self.paths.process_defaults`` (and persist to local YAML when requested)."""
+        from phoofflineeeganalysis.offline_data_manager.computation_recipe import merge_process_defaults_recipe, normalize_recipe, validate_extra_goals
+
         allowed_keys = {
             "n_most_recent_sessions_to_preprocess",
             "should_write_final_merged_eeg_fif",
@@ -267,11 +269,21 @@ class OfflineDataManagerService:
             "use_mtime_in_cache_key",
             "should_load_preprocessed",
             "absolute_max_workers",
+            "computation_recipe",
         }
         for key, val in options.items():
-            if key in allowed_keys:
+            if key == "computation_recipe" and isinstance(val, dict):
+                self.paths.process_defaults = merge_process_defaults_recipe(self.paths.process_defaults, val)
+            elif key in allowed_keys:
                 self.paths.process_defaults[key] = val
         ## END for key, val in options.items()...
+
+        # Normalize recipe after updates
+        self.paths.process_defaults["computation_recipe"] = normalize_recipe(self.paths.process_defaults.get("computation_recipe"))
+        try:
+            validate_extra_goals(self.paths.process_defaults["computation_recipe"].get("extra_goals") or [])
+        except ValueError:
+            self.paths.process_defaults["computation_recipe"]["extra_goals"] = []
 
         if persist:
             try:
@@ -330,6 +342,9 @@ class OfflineDataManagerService:
                 total=0,
                 active_sessions=[],
             )
+        from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_goals, recipe_from_process_defaults
+
+        recipe = recipe_from_process_defaults(merged)
         result = SpectogramPlottingHelper.process_XDFs_main(
             n_most_recent_sessions_to_preprocess=merged.get("n_most_recent_sessions_to_preprocess"),
             should_write_final_merged_eeg_fif=bool(merged.get("should_write_final_merged_eeg_fif", True)),
@@ -344,6 +359,8 @@ class OfflineDataManagerService:
             retain_in_memory=False,
             progress_callback=progress,
             cancel_event=cancel_event,
+            computation_recipe=recipe,
+            computation_goals=list(effective_goals(recipe)),
         )
         if bool(merged.get("warm_timeline_bundles", True)) and not (cancel_event is not None and cancel_event.is_set()):
             try:
@@ -432,12 +449,34 @@ class OfflineDataManagerService:
         return payload
 
 
+    def session_computation_coverage(self, xdf_path: Union[str, Path], *, use_mtime: Optional[bool] = None) -> Dict[str, Any]:
+        """Return recipe coverage for one session (present/missing/stale vs current computation_recipe)."""
+        from phopymnehelper.analysis.computations.protocol import SessionFingerprint
+        from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_goals, expected_cache_keys_for_session, recipe_from_process_defaults
+
+        path = Path(xdf_path)
+        recipe = recipe_from_process_defaults(self.paths.process_defaults)
+        goals = list(effective_goals(recipe))
+        include_mtime = bool(self.paths.process_defaults.get("use_mtime_in_cache_key", False)) if use_mtime is None else bool(use_mtime)
+        mtime = None
+        if path.is_file():
+            mtime = path.stat().st_mtime if include_mtime else path.stat().st_mtime  # fingerprint helper fills mtime when None anyway; pass file mtime for expected keys
+        session_fp = SessionFingerprint.from_path(path, mtime=mtime)
+        expected = expected_cache_keys_for_session(session_fp, recipe=recipe, goals=goals)
+        return self.session_catalog.computation_coverage(path, expected, required_goals=goals)
+
+
     def day_records(self, day: datetime, *, modality_filters: Optional[Iterable[str]] = None, include_duplicates: bool = False) -> List[Dict[str, Any]]:
         """Return chronologically sorted normalized session + media dicts for *day* (UTC calendar date)."""
         target_day = _ensure_utc_day(day)
         cal = self.calendar_payload(modality_filters=modality_filters, include_duplicates=include_duplicates, build_datasource=False)
         sessions_df: pd.DataFrame = cal["sessions_df"]
         media_df: pd.DataFrame = cal["media_df"]
+
+        from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_goals, recipe_from_process_defaults
+
+        recipe = recipe_from_process_defaults(self.paths.process_defaults)
+        n_required = len(effective_goals(recipe))
 
         records: List[Dict[str, Any]] = []
         if len(sessions_df) > 0 and "recording_day_date" in sessions_df.columns:
@@ -451,6 +490,12 @@ class OfflineDataManagerService:
                 streams_list = list(streams_val) if isinstance(streams_val, (list, tuple)) else []
                 xdf_p = _clean_optional_str(getattr(row, "xdf_path", None))
                 fname = _clean_optional_str(getattr(row, "xdf_filename", None)) or (Path(xdf_p).name if xdf_p else "session.xdf")
+                coverage: Dict[str, Any] = {}
+                if xdf_p:
+                    try:
+                        coverage = self.session_computation_coverage(xdf_p)
+                    except Exception:
+                        coverage = {"n_present": 0, "n_required": n_required, "missing": [], "stale": [], "present": [], "coverage_label": f"0/{n_required}", "complete": False}
                 records.append(
                     {
                         "kind": "session",
@@ -466,6 +511,10 @@ class OfflineDataManagerService:
                         "mat_path": _clean_optional_str(getattr(row, "mat_path", None)),
                         "source_root": _clean_optional_str(getattr(row, "source_root", None)),
                         "error": _clean_optional_str(getattr(row, "error", None)),
+                        "computation_coverage": coverage,
+                        "coverage_label": coverage.get("coverage_label") or f"0/{n_required}",
+                        "missing_computations": list(coverage.get("missing") or []),
+                        "stale_computations": list(coverage.get("stale") or []),
                     }
                 )
             ## END for row in sessions_df.loc[s_mask].itertuples()...

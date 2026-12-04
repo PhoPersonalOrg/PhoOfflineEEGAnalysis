@@ -14,6 +14,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 
+DEFAULT_COMPUTATION_RECIPE: Dict[str, Any] = {
+    "extra_goals": [],
+    "global_params": {
+        "mask_bad_annotated_times": False,
+    },
+    "params_by_node": {},
+}
+
 DEFAULT_PROCESS_DEFAULTS: Dict[str, Any] = {
     "n_most_recent_sessions_to_preprocess": 5,
     "should_write_final_merged_eeg_fif": True,
@@ -21,7 +29,36 @@ DEFAULT_PROCESS_DEFAULTS: Dict[str, Any] = {
     "use_mtime_in_cache_key": False,
     "should_load_preprocessed": False,
     "absolute_max_workers": 2,
+    "computation_recipe": dict(DEFAULT_COMPUTATION_RECIPE),
 }
+
+
+def _deep_merge_process_defaults(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    """Merge process_defaults with nested ``computation_recipe`` deep-merge."""
+    merged = dict(base)
+    for key, value in override.items():
+        if key == "computation_recipe" and isinstance(value, dict):
+            recipe = dict(merged.get("computation_recipe") or dict(DEFAULT_COMPUTATION_RECIPE))
+            if isinstance(value.get("extra_goals"), list):
+                recipe["extra_goals"] = list(value["extra_goals"])
+            if isinstance(value.get("global_params"), dict):
+                gp = dict(recipe.get("global_params") or {})
+                gp.update(value["global_params"])
+                recipe["global_params"] = gp
+            if isinstance(value.get("params_by_node"), dict):
+                pbn = dict(recipe.get("params_by_node") or {})
+                for nid, params in value["params_by_node"].items():
+                    if isinstance(params, dict):
+                        pbn[str(nid)] = dict(params)
+                ## END for nid, params in value["params_by_node"].items()...
+
+                recipe["params_by_node"] = pbn
+            merged["computation_recipe"] = recipe
+        else:
+            merged[key] = value
+    ## END for key, value in override.items()...
+
+    return merged
 
 
 def default_repo_root() -> Path:
@@ -217,8 +254,7 @@ def _merge_override_dict(merged: Dict[str, Any], override: Dict[str, Any]) -> No
     for key, value in override.items():
         if key == "process_defaults" and isinstance(value, dict):
             base_proc = dict(merged.get("process_defaults") or {})
-            base_proc.update(value)
-            merged["process_defaults"] = base_proc
+            merged["process_defaults"] = _deep_merge_process_defaults(base_proc, value)
         else:
             merged[key] = value
     ## END for key, value in override.items()...
@@ -249,8 +285,9 @@ class AppPaths:
         self.media_catalog_path = Path(cat_path) if cat_path is not None else default_repo_root().joinpath("output", "video_catalog.sqlite")
         self.media_sources_yaml = Path(src_yaml) if src_yaml is not None else default_media_sources_yaml()
         merged_proc = dict(DEFAULT_PROCESS_DEFAULTS)
+        merged_proc["computation_recipe"] = dict(DEFAULT_COMPUTATION_RECIPE)
         if process_defaults is not None:
-            merged_proc.update(process_defaults)
+            merged_proc = _deep_merge_process_defaults(merged_proc, process_defaults)
         self.process_defaults = merged_proc
         self.config_yaml_path = Path(config_yaml_path) if config_yaml_path is not None else default_paths_yaml()
         self.local_yaml_path = Path(local_yaml_path) if local_yaml_path is not None else default_local_paths_yaml(self.config_yaml_path)
@@ -317,8 +354,9 @@ class AppPaths:
         media_yaml = _resolve_optional_path(raw_media_yaml, repo_root=root) or default_media_sources_yaml(repo_root=root)
 
         proc_defaults = dict(DEFAULT_PROCESS_DEFAULTS)
+        proc_defaults["computation_recipe"] = dict(DEFAULT_COMPUTATION_RECIPE)
         if isinstance(merged.get("process_defaults"), dict):
-            proc_defaults.update(merged["process_defaults"])
+            proc_defaults = _deep_merge_process_defaults(proc_defaults, merged["process_defaults"])
 
         return cls(
             lab_recorder_dirs=lab_dirs,
@@ -368,6 +406,7 @@ class AppPaths:
 
 
 __all__ = [
+    "DEFAULT_COMPUTATION_RECIPE",
     "DEFAULT_PROCESS_DEFAULTS",
     "AppPaths",
     "default_repo_root",

@@ -1461,7 +1461,7 @@ class SpectogramPlottingHelper:
 
 
 	@classmethod
-	def process_XDFs_main(cls, n_most_recent_sessions_to_preprocess: Optional[int] = 5, should_write_final_merged_eeg_fif: bool = True, included_xdf_file_names: Optional[List]=None, included_xdf_paths: Optional[List[Path]] = None, should_load_preprocessed: bool = False, use_computation_cache: bool = True, cache_root: Optional[Path] = None, use_mtime_in_cache_key: bool = False, use_graph_computation_cache: bool = False, absolute_max_workers: int = 2, session_catalog: Optional[SessionCatalog] = None, use_session_catalog: bool = True, retain_in_memory: bool = True, session_sink: Optional[Callable[[int, Any, Any, Any, Any], None]] = None, progress_callback: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None):
+	def process_XDFs_main(cls, n_most_recent_sessions_to_preprocess: Optional[int] = 5, should_write_final_merged_eeg_fif: bool = True, included_xdf_file_names: Optional[List]=None, included_xdf_paths: Optional[List[Path]] = None, should_load_preprocessed: bool = False, use_computation_cache: bool = True, cache_root: Optional[Path] = None, use_mtime_in_cache_key: bool = False, use_graph_computation_cache: bool = False, absolute_max_workers: int = 2, session_catalog: Optional[SessionCatalog] = None, use_session_catalog: bool = True, retain_in_memory: bool = True, session_sink: Optional[Callable[[int, Any, Any, Any, Any], None]] = None, progress_callback: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, computation_recipe: Optional[Dict[str, Any]] = None, computation_goals: Optional[List[str]] = None, params_by_node: Optional[Dict[str, Dict[str, Any]]] = None):
 		""" Processes a single .xdf file independently to produce all exports
 
 			from PhoOfflineEEGAnalysis.main_analyze_run import SpectogramPlottingHelper
@@ -1476,13 +1476,23 @@ class SpectogramPlottingHelper:
 			*progress_callback* may be called as ``progress_callback(message, current=i, total=n, active_sessions=[...])``.
 			*cancel_event*: when set, pending (not-yet-started) futures are cancelled; in-flight sessions finish, then the batch returns early.
 
+			*computation_recipe* / *computation_goals* / *params_by_node* control which EEG DAG nodes are required and recorded into session catalog provenance.
+
 		"""
+		from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_global_params, effective_goals, effective_params_by_node, expected_cache_keys_for_session, normalize_recipe
+
 		if cache_root is None:
 			cache_root = pickled_data_path / "computation_cache"
 		cache_root = Path(cache_root)
 		disk_node_cache: Optional[DiskComputationCache] = DiskComputationCache(cache_root / "node_cache") if use_computation_cache else None
-		run_all_params: Dict[str, Any] = {"mask_bad_annotated_times": False}
+		recipe = normalize_recipe(computation_recipe) if computation_recipe is not None else normalize_recipe(None)
+		run_all_params: Dict[str, Any] = effective_global_params(recipe)
+		run_params_by_node: Dict[str, Dict[str, Any]] = dict(effective_params_by_node(recipe))
+		if params_by_node:
+			run_params_by_node.update({str(k): dict(v) for k, v in params_by_node.items() if isinstance(v, dict)})
+		required_goals: List[str] = list(computation_goals) if computation_goals is not None else list(effective_goals(recipe))
 		print(f"Computation node cache: root={(cache_root / 'node_cache').resolve().as_posix()}, enabled={disk_node_cache is not None}")
+		print(f"Computation recipe goals ({len(required_goals)}): {required_goals}")
 
 		# SavedSessionProcessor
 
@@ -1696,16 +1706,45 @@ class SpectogramPlottingHelper:
 					if isinstance(meas_date, datetime):
 						md = meas_date if meas_date.tzinfo is not None else meas_date.replace(tzinfo=timezone.utc)
 						extras["session_t_start_unix"] = float(md.timestamp())
-					result = EEGComputationRegistryHelper.run_eeg_graph_legacy_ordered(raw=eeg_raw, session=session_fp, global_params=run_all_params, cache=disk_node_cache, use_cache=True, parallel=False, extras=extras)
-					print(f"  Completed merged EEG dataset for file {an_xdf_file_idx+1}/{len(lab_recorder_xdf_files)} (meas_date: {meas_date})")
-					if catalog is not None and result is not None:
-						# Prefer exported if artifacts were written; otherwise computed
-						if fif_export_path is not None or mat_export_path is not None:
-							catalog.mark_exported(a_xdf_file, fif_path=fif_export_path, mat_path=mat_export_path, recording_datetime=meas_date if isinstance(meas_date, datetime) else None, duration_sec=duration_sec)
+					expected_keys = expected_cache_keys_for_session(session_fp, recipe=recipe, goals=required_goals)
+					goals_to_run = list(required_goals)
+					if catalog is not None:
+						coverage0 = catalog.computation_coverage(a_xdf_file, expected_keys, required_goals=required_goals)
+						goals_to_run = list(coverage0.get("missing") or []) + list(coverage0.get("stale") or [])
+						# Deduplicate while preserving order
+						_seen_g = set()
+						goals_to_run = [g for g in goals_to_run if not (g in _seen_g or _seen_g.add(g))]
+						if not goals_to_run and coverage0.get("complete"):
+							print(f"  Skipping EEG graph (recipe already complete) for {a_xdf_file.name}")
+							result = {}
+							# Keep export paths and refresh derived status
+							if fif_export_path is not None or mat_export_path is not None:
+								catalog.mark_exported(a_xdf_file, fif_path=fif_export_path, mat_path=mat_export_path, recording_datetime=meas_date if isinstance(meas_date, datetime) else None, duration_sec=duration_sec)
+							catalog.refresh_status_from_recipe(a_xdf_file, expected_keys, required_goals=required_goals, params_json=run_all_params)
 						else:
-							catalog.mark_computed(a_xdf_file, recording_datetime=meas_date if isinstance(meas_date, datetime) else None, duration_sec=duration_sec, params_json=run_all_params)
-					elif catalog is not None and result is None:
-						catalog.mark_failed(a_xdf_file, error="EEG graph returned no result")
+							if not goals_to_run:
+								goals_to_run = list(required_goals)
+					if result is None:
+						if not goals_to_run:
+							goals_to_run = list(required_goals)
+						print(f"  Running EEG goals ({len(goals_to_run)}): {goals_to_run}")
+						result, node_meta = EEGComputationRegistryHelper.run_eeg_computations_graph_with_provenance(raw=eeg_raw, session=session_fp, global_params=run_all_params, goals=goals_to_run, cache=disk_node_cache, use_cache=True, parallel=False, extras=extras, params_by_node=run_params_by_node)
+						print(f"  Completed merged EEG dataset for file {an_xdf_file_idx+1}/{len(lab_recorder_xdf_files)} (meas_date: {meas_date})")
+						if catalog is not None:
+							if node_meta:
+								catalog.record_computations_batch(a_xdf_file, node_meta)
+							if fif_export_path is not None or mat_export_path is not None:
+								catalog.mark_exported(a_xdf_file, fif_path=fif_export_path, mat_path=mat_export_path, recording_datetime=meas_date if isinstance(meas_date, datetime) else None, duration_sec=duration_sec)
+							# Prefer recipe-derived status (computed/partial/exported); fall back to coarse mark_computed when provenance is empty.
+							coverage_after = catalog.refresh_status_from_recipe(a_xdf_file, expected_keys, required_goals=required_goals, params_json=run_all_params)
+							derived = str(coverage_after.get("status") or "")
+							if derived not in ("computed", "exported", "partial") and result is not None:
+								if fif_export_path is not None or mat_export_path is not None:
+									catalog.mark_exported(a_xdf_file, fif_path=fif_export_path, mat_path=mat_export_path, recording_datetime=meas_date if isinstance(meas_date, datetime) else None, duration_sec=duration_sec)
+								else:
+									catalog.mark_computed(a_xdf_file, recording_datetime=meas_date if isinstance(meas_date, datetime) else None, duration_sec=duration_sec, params_json=run_all_params)
+						if result is None and catalog is not None:
+							catalog.mark_failed(a_xdf_file, error="EEG graph returned no result")
 				except Exception as e:
 					print(f"  ERROR processing merged EEG dataset for file {an_xdf_file_idx+1}: {e}")
 					if catalog is not None:

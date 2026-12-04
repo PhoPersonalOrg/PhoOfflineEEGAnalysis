@@ -109,6 +109,36 @@ def test_dialogs_roundtrip_params(tmp_path: Path) -> None:
     app.processEvents()
 
 
+def test_day_detail_coverage_chip_and_options_extra_goals(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    svc = build_populated_sample_service(tmp_path)
+    win = PhoOfflineDataManagerWindow(service=svc, auto_select_latest_day=False)
+    win.show()
+    win.calendar_panel.set_selected_day(SAMPLE_ANCHOR_DAY)
+    win._on_day_selected(SAMPLE_ANCHOR_DAY)
+    app.processEvents()
+
+    panel = win.day_detail_panel
+    sess = next(r for r in panel._all_records if r.get("kind") == "session")
+    assert "coverage_label" in sess
+    assert "/" in str(sess["coverage_label"])
+
+    from phoofflineeeganalysis.offline_data_manager.computation_recipe import optional_registered_goals
+    from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
+
+    assert DesignTokens.session_status_hex("partial")
+    extras = list(optional_registered_goals())
+    dlg = ComputationOptionsDialog(options=svc.get_compute_options(), target_record=sess)
+    assert dlg._extra_goal_checks
+    first_extra = extras[0]
+    dlg._extra_goal_checks[first_extra].setChecked(True)
+    opts = dlg.get_options()
+    assert first_extra in opts["computation_recipe"]["extra_goals"]
+    dlg.close()
+    win.close()
+    app.processEvents()
+
+
 def test_compute_button_and_context_menu_lmb_vs_alt_lmb(tmp_path: Path, monkeypatch) -> None:
     app = QApplication.instance() or QApplication([])
     svc = build_populated_sample_service(tmp_path)

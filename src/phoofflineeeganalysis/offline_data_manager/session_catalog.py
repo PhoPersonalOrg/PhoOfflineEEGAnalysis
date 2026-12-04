@@ -8,14 +8,14 @@ import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 import pandas as pd
 from phopymnehelper.historical_data import HistoricalData
 
 from phoofflineeeganalysis.offline_data_manager.media_modalities import stream_names_to_chips
 
-SESSION_STATUSES = ("discovered", "computing", "computed", "exported", "failed")
+SESSION_STATUSES = ("discovered", "computing", "partial", "computed", "exported", "failed")
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -40,6 +40,21 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_day ON sessions(recording_day_date);
 CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
+
+CREATE TABLE IF NOT EXISTS session_computations (
+    xdf_path TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    cache_key_hex TEXT NOT NULL,
+    params_json TEXT,
+    params_digest TEXT,
+    node_version TEXT,
+    protocol_version TEXT,
+    dep_keys_json TEXT,
+    computed_at TEXT NOT NULL,
+    PRIMARY KEY (xdf_path, node_id, cache_key_hex)
+);
+CREATE INDEX IF NOT EXISTS idx_session_comps_path ON session_computations(xdf_path);
+CREATE INDEX IF NOT EXISTS idx_session_comps_node ON session_computations(xdf_path, node_id);
 """
 
 
@@ -257,7 +272,7 @@ class SessionCatalog:
                 effective_status = status
                 if existing is not None and preserve_advanced_status and status in (None, "discovered"):
                     prior = existing["status"]
-                    if prior in ("computed", "exported", "failed", "computing"):
+                    if prior in ("computed", "exported", "failed", "computing", "partial"):
                         effective_status = prior
                 if effective_status is None:
                     effective_status = existing["status"] if existing is not None else "discovered"
@@ -411,6 +426,236 @@ class SessionCatalog:
 
     def mark_failed(self, xdf_path: Union[str, Path], error: str) -> None:
         self.upsert_session(xdf_path=xdf_path, status="failed", error=str(error), preserve_advanced_status=False)
+
+
+    def mark_partial(self, xdf_path: Union[str, Path], *, recording_datetime: Optional[datetime] = None, duration_sec: Optional[float] = None, streams: Optional[Sequence[str]] = None, params_json: Optional[Union[str, Dict[str, Any]]] = None) -> None:
+        self.upsert_session(
+            xdf_path=xdf_path,
+            status="partial",
+            recording_datetime=recording_datetime,
+            duration_sec=duration_sec,
+            streams=streams,
+            params_json=params_json,
+            computed_at=datetime.now(tz=timezone.utc),
+            preserve_advanced_status=False,
+            error=None,
+        )
+
+
+    def record_computation(self, xdf_path: Union[str, Path], *, node_id: str, cache_key_hex: str, params_json: Optional[Union[str, Dict[str, Any]]] = None, params_digest: Optional[str] = None, node_version: Optional[str] = None, protocol_version: Optional[str] = None, dep_keys_json: Optional[Union[str, Sequence[str]]] = None, computed_at: Optional[datetime] = None) -> None:
+        """Upsert one provenance row for a completed computation node."""
+        path_str = str(Path(xdf_path).resolve())
+        if isinstance(params_json, dict):
+            params_json = json.dumps(params_json, sort_keys=True, default=str)
+        if isinstance(dep_keys_json, (list, tuple)):
+            dep_keys_json = json.dumps(list(dep_keys_json))
+        computed_iso = _datetime_to_iso(computed_at) if computed_at is not None else _utc_now_iso()
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO session_computations (
+                        xdf_path, node_id, cache_key_hex, params_json, params_digest,
+                        node_version, protocol_version, dep_keys_json, computed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(xdf_path, node_id, cache_key_hex) DO UPDATE SET
+                        params_json = excluded.params_json,
+                        params_digest = excluded.params_digest,
+                        node_version = excluded.node_version,
+                        protocol_version = excluded.protocol_version,
+                        dep_keys_json = excluded.dep_keys_json,
+                        computed_at = excluded.computed_at
+                    """,
+                    (
+                        path_str,
+                        str(node_id),
+                        str(cache_key_hex),
+                        params_json,
+                        params_digest,
+                        node_version,
+                        protocol_version,
+                        dep_keys_json,
+                        computed_iso,
+                    ),
+                )
+                conn.commit()
+
+
+    def record_computations_batch(self, xdf_path: Union[str, Path], node_metas: Mapping[str, Mapping[str, Any]], *, computed_at: Optional[datetime] = None) -> int:
+        """Record many node provenance dicts (keys = node_id). Returns number of rows written."""
+        n = 0
+        for nid, meta in node_metas.items():
+            if not isinstance(meta, Mapping):
+                continue
+            cache_key = meta.get("cache_key_hex")
+            if not cache_key:
+                continue
+            self.record_computation(
+                xdf_path,
+                node_id=str(meta.get("node_id") or nid),
+                cache_key_hex=str(cache_key),
+                params_json=meta.get("params_json"),
+                params_digest=meta.get("params_digest"),
+                node_version=meta.get("node_version"),
+                protocol_version=meta.get("protocol_version"),
+                dep_keys_json=meta.get("dep_keys_json"),
+                computed_at=computed_at,
+            )
+            n += 1
+        ## END for nid, meta in node_metas.items()...
+
+        return n
+
+
+    def list_computations(self, xdf_path: Optional[Union[str, Path]] = None) -> pd.DataFrame:
+        """Return provenance rows, optionally filtered to one session path."""
+        with self._lock:
+            with self._connect() as conn:
+                if xdf_path is None:
+                    df = pd.read_sql_query("SELECT * FROM session_computations ORDER BY xdf_path ASC, node_id ASC, computed_at ASC", conn)
+                else:
+                    path_str = str(Path(xdf_path).resolve())
+                    df = pd.read_sql_query(
+                        "SELECT * FROM session_computations WHERE xdf_path = ? ORDER BY node_id ASC, computed_at ASC",
+                        conn,
+                        params=(path_str,),
+                    )
+        return df
+
+
+    def computation_coverage(self, xdf_path: Union[str, Path], expected_keys_by_node: Mapping[str, Mapping[str, Any]], *, required_goals: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+        """Compare catalog provenance to expected cache keys for the current recipe.
+
+        *expected_keys_by_node* maps node_id -> meta with at least ``cache_key_hex`` (from
+        ``expected_cache_keys_for_session``). *required_goals* defaults to all keys in that map
+        that are treated as goals (callers typically pass ``effective_goals`` only).
+        """
+        goals = list(required_goals) if required_goals is not None else list(expected_keys_by_node.keys())
+        df = self.list_computations(xdf_path)
+        present: List[str] = []
+        stale: List[str] = []
+        missing: List[str] = []
+        for nid in goals:
+            expected = expected_keys_by_node.get(nid) or {}
+            expected_key = str(expected.get("cache_key_hex") or "")
+            rows = df[df["node_id"] == nid] if len(df) > 0 and "node_id" in df.columns else df.iloc[0:0]
+            if len(rows) == 0:
+                missing.append(nid)
+                continue
+            keys = set(str(k) for k in rows["cache_key_hex"].dropna().tolist())
+            if expected_key and expected_key in keys:
+                present.append(nid)
+            else:
+                stale.append(nid)
+        ## END for nid in goals...
+
+        n_req = len(goals)
+        n_ok = len(present)
+        return {
+            "present": present,
+            "stale": stale,
+            "missing": missing,
+            "n_required": n_req,
+            "n_present": n_ok,
+            "complete": n_req > 0 and n_ok == n_req and not stale and not missing,
+            "coverage_label": f"{n_ok}/{n_req}" if n_req else "0/0",
+        }
+
+
+    def derive_status_from_coverage(self, coverage: Mapping[str, Any], *, has_export_artifact: bool = False, previous_status: Optional[str] = None) -> str:
+        """Map coverage (+ export) to a catalog status string.
+
+        ``computing`` is ephemeral mid-flight state and is intentionally *not* sticky here —
+        callers that refresh after a finished run must be able to leave ``computing``.
+        """
+        if previous_status == "failed" and int(coverage.get("n_present") or 0) == 0:
+            return "failed"
+        if coverage.get("complete"):
+            return "exported" if has_export_artifact else "computed"
+        if int(coverage.get("n_present") or 0) > 0 or coverage.get("stale"):
+            return "partial"
+        if previous_status == "failed":
+            return "failed"
+        return "discovered"
+
+
+    def refresh_status_from_recipe(self, xdf_path: Union[str, Path], expected_keys_by_node: Mapping[str, Mapping[str, Any]], *, required_goals: Optional[Sequence[str]] = None, params_json: Optional[Union[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """Recompute and persist derived status for one session; returns coverage dict (+ status)."""
+        path = Path(xdf_path).resolve()
+        coverage = self.computation_coverage(path, expected_keys_by_node, required_goals=required_goals)
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute("SELECT status, fif_path, mat_path FROM sessions WHERE xdf_path = ?", (str(path),)).fetchone()
+        prev = row["status"] if row is not None else None
+        has_export = bool(row and (row["fif_path"] or row["mat_path"])) if row is not None else False
+        new_status = self.derive_status_from_coverage(coverage, has_export_artifact=has_export, previous_status=prev)
+        self.upsert_session(
+            xdf_path=path,
+            status=new_status,
+            params_json=params_json,
+            preserve_advanced_status=False,
+            error=None if new_status != "failed" else None,
+        )
+        coverage = dict(coverage)
+        coverage["status"] = new_status
+        return coverage
+
+
+    def backfill_from_node_manifest(self, cache_root: Union[str, Path], *, xdf_paths: Optional[Sequence[Union[str, Path]]] = None) -> int:
+        """Import provenance rows from DiskComputationCache ``node_manifest.csv``. Returns rows written."""
+        from phopymnehelper.analysis.computations.cache import NODE_MANIFEST_COLUMNS
+
+        manifest_path = Path(cache_root).joinpath("node_manifest.csv")
+        if not manifest_path.is_file():
+            # Also accept cache_root already pointing at node_cache.
+            alt = Path(cache_root).parent.joinpath("node_cache", "node_manifest.csv") if Path(cache_root).name != "node_cache" else None
+            if alt is not None and alt.is_file():
+                manifest_path = alt
+            else:
+                return 0
+        try:
+            df = pd.read_csv(manifest_path)
+        except Exception:
+            return 0
+        if len(df) == 0:
+            return 0
+        for col in NODE_MANIFEST_COLUMNS:
+            if col not in df.columns:
+                return 0
+        ## END for col in NODE_MANIFEST_COLUMNS...
+
+        allow: Optional[set] = None
+        if xdf_paths is not None:
+            allow = {str(Path(p).resolve()) for p in xdf_paths}
+        n = 0
+        for _, row in df.iterrows():
+            sess = str(row.get("session_path") or "")
+            if not sess:
+                continue
+            try:
+                sess_resolved = str(Path(sess).resolve())
+            except Exception:
+                sess_resolved = sess
+            if allow is not None and sess_resolved not in allow and sess not in allow:
+                continue
+            cache_key = str(row.get("cache_key_hex") or "")
+            node_id = str(row.get("node_id") or "")
+            if not cache_key or not node_id:
+                continue
+            self.record_computation(
+                sess_resolved,
+                node_id=node_id,
+                cache_key_hex=cache_key,
+                params_json=row.get("params_json"),
+                node_version=str(row.get("node_version") or "") or None,
+                protocol_version=str(row.get("protocol_version") or "") or None,
+                dep_keys_json=row.get("dep_keys_json"),
+                computed_at=_iso_to_datetime(str(row.get("computed_at") or "")) if row.get("computed_at") else None,
+            )
+            n += 1
+        ## END for _, row in df.iterrows()...
+
+        return n
 
 
     def sync_from_processed_batch(self, stream_infos_df: pd.DataFrame, active_only_out_eeg_raws: Sequence[Any], *, recordings_dir: Optional[Union[str, Path]] = None, status: str = "computed", summary_csv_path: Optional[Union[str, Path]] = None, extra_params: Optional[Dict[str, Any]] = None) -> int:

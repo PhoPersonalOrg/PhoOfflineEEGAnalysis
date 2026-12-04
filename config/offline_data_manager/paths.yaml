@@ -20,3 +20,8 @@ process_defaults:
   use_mtime_in_cache_key: false
   should_load_preprocessed: false
   absolute_max_workers: 2
+  computation_recipe:
+    extra_goals: []
+    global_params:
+      mask_bad_annotated_times: false
+    params_by_node: {}

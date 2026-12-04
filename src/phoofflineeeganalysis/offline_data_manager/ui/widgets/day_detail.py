@@ -159,14 +159,27 @@ class DayRecordRowWidget(QWidget):
             chips.append("FIF")
         if record.get("mat_path"):
             chips.append("MAT")
+        coverage_label = record.get("coverage_label")
+        if kind == "session" and coverage_label:
+            chips.append(str(coverage_label))
         if chips:
             chip_row = QHBoxLayout()
             chip_row.setContentsMargins(0, 1, 0, 0)
             chip_row.setSpacing(4)
+            missing = list(record.get("missing_computations") or [])
+            stale = list(record.get("stale_computations") or [])
+            coverage_tip_parts: List[str] = []
+            if missing:
+                coverage_tip_parts.append("missing: " + ", ".join(missing))
+            if stale:
+                coverage_tip_parts.append("stale: " + ", ".join(stale))
+            coverage_tip = "; ".join(coverage_tip_parts) if coverage_tip_parts else "recipe complete"
             for chip_txt in chips:
                 chip = QLabel(chip_txt, self)
                 chip.setFont(DesignTokens.mono_font(8))
                 chip.setStyleSheet(DesignTokens.stream_chip_qss())
+                if coverage_label and str(chip_txt) == str(coverage_label):
+                    chip.setToolTip(coverage_tip)
                 chip_row.addWidget(chip)
             ## END for chip_txt in chips...
 
@@ -389,6 +402,21 @@ class DayDetailPanel(QFrame):
         self.btn_copy_path.setEnabled(has_rec)
         self.btn_compute.setEnabled(n_eeg >= 1 and not self._job_running)
         self.btn_compute.setText(f"Compute {n_eeg}" if n_eeg > 1 else "Compute")
+        n_gap_sessions = 0
+        n_gap_stages = 0
+        for r in sel_eeg:
+            missing = list(r.get("missing_computations") or [])
+            stale = list(r.get("stale_computations") or [])
+            gaps = len(missing) + len(stale)
+            if gaps:
+                n_gap_sessions += 1
+                n_gap_stages += gaps
+        ## END for r in sel_eeg...
+
+        if n_gap_stages > 0:
+            self.btn_compute.setToolTip(f"LMB: Compute {n_gap_stages} missing/stale stage(s) across {n_gap_sessions} session(s)\nAlt+LMB: Open Computation Options panel")
+        else:
+            self.btn_compute.setToolTip("LMB: Compute selected .xdf session(s) with current options\nAlt+LMB: Open Computation Options panel")
 
         has_day_eeg = len(day_eeg) > 0
         self.btn_open_day_timeline.setEnabled(has_day_eeg)

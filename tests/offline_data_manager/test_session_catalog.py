@@ -57,3 +57,45 @@ def test_session_catalog_streams_roundtrip_and_batch_sync(tmp_path: Path) -> Non
     assert len(src_summary) == 1
     only_entry = next(iter(src_summary.values()))
     assert only_entry["count"] == 1
+
+
+def test_refresh_status_from_recipe_leaves_computing_after_complete(tmp_path: Path) -> None:
+    """After mark_computing, a successful recipe refresh must leave computing (not stick)."""
+    db_path = tmp_path / "sessions.sqlite"
+    sc = SessionCatalog(db_path)
+    xdf = tmp_path / "ses_b.xdf"
+    xdf.write_bytes(b"XDF:")
+    sc.upsert_session(xdf_path=xdf, status="discovered")
+    sc.mark_computing(xdf)
+
+    expected = {
+        "spectogram": {"cache_key_hex": "abc123", "node_id": "spectogram"},
+        "eeg_bandpower": {"cache_key_hex": "def456", "node_id": "eeg_bandpower"},
+    }
+    sc.record_computations_batch(
+        xdf,
+        {
+            "spectogram": {"node_id": "spectogram", "cache_key_hex": "abc123"},
+            "eeg_bandpower": {"node_id": "eeg_bandpower", "cache_key_hex": "def456"},
+        },
+    )
+    coverage = sc.refresh_status_from_recipe(xdf, expected, required_goals=["spectogram", "eeg_bandpower"])
+    assert coverage["complete"] is True
+    assert coverage["status"] == "computed"
+    assert sc.load_sessions_dataframe().iloc[0]["status"] == "computed"
+
+
+def test_refresh_status_from_recipe_partial_when_incomplete(tmp_path: Path) -> None:
+    db_path = tmp_path / "sessions.sqlite"
+    sc = SessionCatalog(db_path)
+    xdf = tmp_path / "ses_c.xdf"
+    xdf.write_bytes(b"XDF:")
+    sc.mark_computing(xdf)
+    expected = {
+        "spectogram": {"cache_key_hex": "abc123", "node_id": "spectogram"},
+        "eeg_bandpower": {"cache_key_hex": "def456", "node_id": "eeg_bandpower"},
+    }
+    sc.record_computation(xdf, node_id="spectogram", cache_key_hex="abc123")
+    coverage = sc.refresh_status_from_recipe(xdf, expected, required_goals=["spectogram", "eeg_bandpower"])
+    assert coverage["status"] == "partial"
+    assert sc.load_sessions_dataframe().iloc[0]["status"] == "partial"
