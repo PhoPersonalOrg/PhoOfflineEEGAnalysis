@@ -46,5 +46,7 @@ categories:
     recursive: true
   - path: H:/backups/2026-09-21_iPhone15Pro/VoiceMemos
     recursive: true
+  - path: E:/Dropbox (Personal)/Databases/UnparsedData/PhoLogToLabStreamingLayer_logs/raw_audio
+    recursive: false
 consolidate:
   dest_root: H:/PhoBehaviorProject/RECORDINGS
