@@ -38,3 +38,5 @@ config/**/*.local.yaml
 **/output/session_catalog/sessions.sqlite
 _tmp_batch_lab_repro*
 **/.venv
+output/video_catalog.sqlite
+output/session_catalog/sessions.sqlite
