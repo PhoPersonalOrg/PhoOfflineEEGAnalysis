@@ -369,6 +369,59 @@ class BatchLabContext:
         return target
 
 
+    def run_cross_session(self, analysis_id: str, *, days: Optional[int] = None, params: Optional[Mapping[str, Any]] = None, export_pngs: bool = True, export_html: bool = True, refresh_viz: bool = False, skip_ensure: bool = False, output_dir: Optional[Union[str, Path]] = None, progress: Optional[Any] = None, create_viewer: bool = False) -> Dict[str, Any]:
+        """Run a registered cross-session analysis on the current selection or a date window.
+
+        When the lab has a non-empty selection, those XDF paths are passed as the cohort allowlist.
+        Otherwise ``days`` (default 92) selects via SessionCatalog local-date window.
+        Returns ``viewer_class`` when defined; set *create_viewer*=True to also instantiate a Qt widget (requires QApplication).
+        """
+        from phoofflineeeganalysis.analysis.cross_session.cohort_runner import CohortRunner
+        from phoofflineeeganalysis.analysis.cross_session.protocol import CohortSpec
+        from phoofflineeeganalysis.analysis.cross_session.registry import ensure_default_analyses, get_analysis
+
+        ensure_default_analyses()
+        analysis = get_analysis(str(analysis_id))
+        merged = dict(params or {})
+        if days is not None:
+            merged.setdefault("days", int(days))
+        elif "days" not in merged and not self.selected_xdf_paths():
+            merged.setdefault("days", 92)
+
+        selected = self.selected_xdf_paths()
+        spec = None
+        if selected:
+            merged["xdf_paths"] = selected
+            spec = CohortSpec(xdf_paths=tuple(selected), timezone_name=str(merged.get("timezone", "America/Los_Angeles")))
+
+        runner = CohortRunner(service=self.service, paths=self.paths)
+        out = runner.ensure_and_run(
+            analysis,
+            spec=spec,
+            params=merged,
+            output_dir=output_dir,
+            export_pngs=export_pngs,
+            export_html=export_html,
+            refresh_viz=refresh_viz,
+            skip_ensure=skip_ensure,
+            progress=progress,
+        )
+        viewer_cls = analysis.viewer_class()
+        viewer = None
+        if create_viewer and viewer_cls is not None:
+            try:
+                from PyQt5.QtWidgets import QApplication
+
+                if QApplication.instance() is not None:
+                    viewer = viewer_cls()
+                    viewer.set_result(out.get("result"))
+            except Exception:
+                viewer = None
+        out["viewer"] = viewer
+        out["viewer_class"] = viewer_cls
+        return out
+
+
     @classmethod
     def from_snapshot(cls, path: Union[str, Path]) -> "BatchLabContext":
         data = json.loads(Path(path).read_text(encoding="utf-8"))

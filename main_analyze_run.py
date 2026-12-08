@@ -1512,6 +1512,14 @@ class SpectogramPlottingHelper:
 		metrics_df.to_csv(csv_path, index=False)
 
 		print(f"\nSaved per-session summary metrics to: {csv_path.as_posix()}")
+		try:
+			from phoofflineeeganalysis.analysis.cross_session.feature_store import SessionFeatureStore
+			store = SessionFeatureStore()
+			for _, row in metrics_df.iterrows():
+				store.upsert_summary_row(row.to_dict())
+			## END for _, row in metrics_df.iterrows()...
+		except Exception as e:
+			print(f"  WARN: SessionFeatureStore upsert failed: {e}")
 		return csv_path
 
 
@@ -2213,8 +2221,17 @@ if __name__ == "__main__":
 	# Write summary CSV from rows accumulated in the sink
 	summary_csv_path = summary_output_folder.joinpath(f"{export_date_prefix}session_summaries.csv")
 	if _summary_rows:
-		pd.DataFrame.from_records(_summary_rows).to_csv(summary_csv_path, index=False)
+		_summary_df = pd.DataFrame.from_records(_summary_rows)
+		_summary_df.to_csv(summary_csv_path, index=False)
 		print(f"\nSaved per-session summary metrics to: {summary_csv_path.as_posix()}")
+		try:
+			from phoofflineeeganalysis.analysis.cross_session.feature_store import SessionFeatureStore
+			_store = SessionFeatureStore()
+			for _, _row in _summary_df.iterrows():
+				_store.upsert_summary_row(_row.to_dict())
+			## END for _, _row in _summary_df.iterrows()...
+		except Exception as e:
+			print(f"  WARN: SessionFeatureStore upsert failed: {e}")
 	else:
 		summary_csv_path = summary_output_folder.joinpath(f"{export_date_prefix}session_summaries_empty.csv")
 		pd.DataFrame().to_csv(summary_csv_path, index=False)

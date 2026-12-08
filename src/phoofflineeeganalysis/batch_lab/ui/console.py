@@ -55,6 +55,7 @@ def create_ipython_widget(lab: "BatchLabContext", parent: Optional[QWidget] = No
             client.execute(
                 "print('Batch Lab ready. Bound object: lab')\n"
                 "print('  lab.selection, lab.coverage(), lab.load_results(), lab.ensure_computed()')\n"
+                "print('  lab.run_cross_session(\"monday_tuesday_pair\", days=92)')\n"
                 "print('  lab.manifold_dataframe(path), lab.write_snapshot(path)')"
             )
         except Exception:

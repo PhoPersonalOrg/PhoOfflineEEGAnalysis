@@ -783,6 +783,13 @@ class SessionCatalog:
         return df
 
 
+    def list_sessions_in_local_window(self, *, start_local=None, end_local=None, weekdays=None, timezone_name: str = "America/Los_Angeles", xdf_paths=None):
+        """Return XDF paths in a local-date / weekday window (delegates to cross_session.selection)."""
+        from phoofflineeeganalysis.analysis.cross_session.selection import list_sessions_in_local_window as _list
+
+        return _list(self, start_local=start_local, end_local=end_local, weekdays=weekdays, timezone_name=timezone_name, xdf_paths=xdf_paths)
+
+
     def load_calendar_dataframe(self) -> pd.DataFrame:
         """Return a DataFrame shaped for ``CalendarDatasource`` / the month-grid calendar."""
         df = self.load_sessions_dataframe()
