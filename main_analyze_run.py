@@ -1544,6 +1544,7 @@ class SpectogramPlottingHelper:
 			*force_computation_goals*: node ids to re-run even when catalog provenance already matches the recipe (e.g. Batch Lab needs artifacts rewritten).
 
 		"""
+		_ensure_analyze_run_runtime()
 		from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_global_params, effective_goals, effective_params_by_node, expected_cache_keys_for_session, normalize_recipe
 
 		if cache_root is None:
@@ -2006,21 +2007,31 @@ class SpectogramPlottingHelper:
 
 		return sso, xdf_dataset_indicies, _out_xdf_stream_infos_df, active_only_out_eeg_raws, active_only_out_motion_raws, results
 
-
-# Configuration
-mne.viz.set_browser_backend("qt")
-mne.set_config("MNE_BROWSER_BACKEND", "qt")
-set_log_level("WARNING")
-
-hv.extension('bokeh', logo=False)
-hvplot.extension('bokeh')
-pn.extension()
-
 # Jupyter-lab enable printing for any line on its own (instead of just the last one in the cell)
 # InteractiveShell.ast_node_interactivity = "all"
 
 # Initialize datasets
 datasets = []
+
+# Lazy path / viz setup — populated on first process_XDFs_main, __main__, or attribute access (not on class import).
+_PATHS_READY = False
+_RUNTIME_READY = False
+_LAZY_PATH_ATTRS = frozenset(
+	{
+		"db_root_path",
+		"eeg_recordings_file_path",
+		"flutter_eeg_recordings_file_path",
+		"flutter_motion_recordings_file_path",
+		"flutter_GENERIC_recordings_file_path",
+		"headset_motion_recordings_file_path",
+		"WhisperVideoTranscripts_LSL_Converted",
+		"pho_log_to_LSL_recordings_path",
+		"eeg_analyzed_parent_export_path",
+		"pickled_data_path",
+		"outputs_root_folder",
+		"lab_recorder_output_path",
+	}
+)
 
 
 def _resolve_outputs_root_folder() -> Path:
@@ -2048,35 +2059,56 @@ def _resolve_outputs_root_folder() -> Path:
 	return fallback
 
 
-# Machine-local Databases root (Mac Dropbox, Windows E:, Colab, or PHO_DB_ROOT). Soft on import so Offline Data Manager can load SpectogramPlottingHelper without Windows paths.
-db_root_path = resolve_databases_root(require_exists=False)
+def _ensure_analyze_run_paths() -> None:
+	"""Resolve machine-local Databases / export roots once (Mac Dropbox, Windows E:, Colab, or PHO_DB_ROOT)."""
+	global _PATHS_READY
+	global db_root_path, eeg_recordings_file_path, flutter_eeg_recordings_file_path, flutter_motion_recordings_file_path
+	global flutter_GENERIC_recordings_file_path, headset_motion_recordings_file_path, WhisperVideoTranscripts_LSL_Converted
+	global pho_log_to_LSL_recordings_path, eeg_analyzed_parent_export_path, pickled_data_path, outputs_root_folder, lab_recorder_output_path
+	if _PATHS_READY:
+		return
 
-# eeg_recordings_file_path: Path = Path(r'E:/Dropbox (Personal)/Databases/UnparsedData/EmotivEpocX_EEGRecordings/fif')
-# headset_motion_recordings_file_path: Path = Path(r'E:/Dropbox (Personal)/Databases/UnparsedData/EmotivEpocX_EEGRecordings/MOTION_RECORDINGS/fif')
+	db_root_path = resolve_databases_root(require_exists=False)
+	eeg_recordings_file_path = db_root_path.joinpath("UnparsedData/EmotivEpocX_EEGRecordings/fif")
+	flutter_eeg_recordings_file_path = db_root_path.joinpath("UnparsedData/EmotivEEG_FlutterRecordings")
+	flutter_motion_recordings_file_path = db_root_path.joinpath("UnparsedData/EmotivEEG_FlutterRecordings/MOTION_RECORDINGS")
+	flutter_GENERIC_recordings_file_path = db_root_path.joinpath("UnparsedData/EmotivEEG_FlutterRecordings/GENERIC_RECORDINGS")
+	headset_motion_recordings_file_path = db_root_path.joinpath("UnparsedData/EmotivEpocX_EEGRecordings/MOTION_RECORDINGS/fif")
+	WhisperVideoTranscripts_LSL_Converted = db_root_path.joinpath("UnparsedData/WhisperVideoTranscripts_LSL_Converted")
+	pho_log_to_LSL_recordings_path = db_root_path.joinpath("UnparsedData/PhoLogToLabStreamingLayer_logs")
+	## These contain little LSL .fif files with names like: '20250808_062814_log.fif',
 
-# assert eeg_recordings_file_path.exists()
-# assert headset_motion_recordings_file_path.exists()
+	eeg_analyzed_parent_export_path = db_root_path.joinpath("AnalysisData/MNE_preprocessed")
+	pickled_data_path = resolve_default_pickled_data_path(require_exists=False)
+	if db_root_path.exists():
+		pickled_data_path.mkdir(parents=True, exist_ok=True)
 
-eeg_recordings_file_path: Path = db_root_path.joinpath('UnparsedData/EmotivEpocX_EEGRecordings/fif')
-flutter_eeg_recordings_file_path: Path = db_root_path.joinpath('UnparsedData/EmotivEEG_FlutterRecordings')
-flutter_motion_recordings_file_path: Path = db_root_path.joinpath('UnparsedData/EmotivEEG_FlutterRecordings/MOTION_RECORDINGS')
-flutter_GENERIC_recordings_file_path: Path = db_root_path.joinpath('UnparsedData/EmotivEEG_FlutterRecordings/GENERIC_RECORDINGS')
-
-headset_motion_recordings_file_path: Path = db_root_path.joinpath('UnparsedData/EmotivEpocX_EEGRecordings/MOTION_RECORDINGS/fif')
-WhisperVideoTranscripts_LSL_Converted = db_root_path.joinpath('UnparsedData/WhisperVideoTranscripts_LSL_Converted')
-pho_log_to_LSL_recordings_path: Path = db_root_path.joinpath('UnparsedData/PhoLogToLabStreamingLayer_logs')
-## These contain little LSL .fif files with names like: '20250808_062814_log.fif',
-
-eeg_analyzed_parent_export_path = db_root_path.joinpath('AnalysisData/MNE_preprocessed')
-pickled_data_path = resolve_default_pickled_data_path(require_exists=False)
-if db_root_path.exists():
-	pickled_data_path.mkdir(parents=True, exist_ok=True)
-
-outputs_root_folder: Path = _resolve_outputs_root_folder()
-lab_recorder_output_path = db_root_path.joinpath("UnparsedData/LabRecorderStudies/sub-P001")
+	outputs_root_folder = _resolve_outputs_root_folder()
+	lab_recorder_output_path = db_root_path.joinpath("UnparsedData/LabRecorderStudies/sub-P001")
+	_PATHS_READY = True
 
 
+def _ensure_analyze_run_runtime() -> None:
+	"""Ensure paths then configure MNE/HoloViews/Panel backends once (deferred from import)."""
+	global _RUNTIME_READY
+	_ensure_analyze_run_paths()
+	if _RUNTIME_READY:
+		return
+	mne.viz.set_browser_backend("qt")
+	mne.set_config("MNE_BROWSER_BACKEND", "qt")
+	set_log_level("WARNING")
+	hv.extension("bokeh", logo=False)
+	hvplot.extension("bokeh")
+	pn.extension()
+	_RUNTIME_READY = True
 
+
+def __getattr__(name: str):
+	"""Lazy path exports for ``from main_analyze_run import outputs_root_folder`` etc."""
+	if name in _LAZY_PATH_ATTRS:
+		_ensure_analyze_run_paths()
+		return globals()[name]
+	raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # xdf_stream_infos_df: pd.DataFrame = XDFDataStreamAccessor.init_from_results(_out_xdf_stream_infos_df=_out_xdf_stream_infos_df, active_only_out_eeg_raws=active_only_out_eeg_raws)
@@ -2084,10 +2116,12 @@ lab_recorder_output_path = db_root_path.joinpath("UnparsedData/LabRecorderStudie
 
 
 if __name__ == "__main__":
+	_ensure_analyze_run_runtime()
 	assert db_root_path.exists(), f"'{db_root_path.as_posix()}' does not exist! Set PHO_DB_ROOT if needed."
 	assert pickled_data_path.exists(), f"'{pickled_data_path.as_posix()}' does not exist!"
 	assert outputs_root_folder.exists(), f"'{outputs_root_folder.as_posix()}' does not exist!"
 	assert lab_recorder_output_path.exists(), f"'{lab_recorder_output_path.as_posix()}' does not exist!"
+
 
 	# n_most_recent_sessions_to_preprocess: int = None # None means all sessions
 	n_most_recent_sessions_to_preprocess: int = 55
