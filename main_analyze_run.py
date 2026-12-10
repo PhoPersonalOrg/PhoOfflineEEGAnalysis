@@ -38,6 +38,7 @@ from phopymnehelper.SavedSessionsProcessor import SavedSessionsProcessor, DataMo
 from phopymnehelper.xdf_files import LabRecorderXDF, XDFDataStreamAccessor
 
 from phoofflineeeganalysis.analysis.session_catalog import SessionCatalog, get_or_create_catalog
+from phoofflineeeganalysis.offline_data_manager.app_paths import resolve_databases_root, resolve_default_pickled_data_path
 
 COMPUTATION_HISTORY_COLUMNS = ["cache_key_hex", "xdf_path", "xdf_mtime", "params_json", "result_path", "fif_filename", "computed_at"]
 
@@ -1570,7 +1571,7 @@ class SpectogramPlottingHelper:
 
 
 		labRecorder_PostProcessed_path: Path = sso.eeg_analyzed_parent_export_path.joinpath(f'LabRecorder_PostProcessed')
-		labRecorder_PostProcessed_path.mkdir(exist_ok=True)
+		labRecorder_PostProcessed_path.mkdir(parents=True, exist_ok=True)
 
 
 
@@ -1599,7 +1600,7 @@ class SpectogramPlottingHelper:
 			print(f'\tLimited to {len(lab_recorder_xdf_files)}/{n_total_found_files} most recent files')
 
 		if (labRecorder_PostProcessed_path is not None) and should_write_final_merged_eeg_fif:
-			labRecorder_PostProcessed_path.mkdir(exist_ok=True)
+			labRecorder_PostProcessed_path.mkdir(parents=True, exist_ok=True)
 
 		catalog: Optional[SessionCatalog] = session_catalog
 		if use_session_catalog and catalog is None:
@@ -2022,9 +2023,33 @@ pn.extension()
 datasets = []
 
 
-# db_root_path = Path('/content/drive/MyDrive/Databases')
-db_root_path = Path('E:/Dropbox (Personal)/Databases')
-assert db_root_path.exists(), f"'{db_root_path.as_posix()}' does not exist!"
+def _resolve_outputs_root_folder() -> Path:
+	"""Pick an analyze-run outputs root that exists, else a repo-local fallback (created on demand)."""
+	home = Path.home()
+	candidates: List[Path] = []
+	env_out = os.environ.get("PHO_ANALYZE_OUTPUTS_ROOT", "").strip()
+	if env_out:
+		candidates.append(Path(env_out).expanduser())
+	candidates.extend(
+		[
+			Path("C:/AITEMP/PhoOfflineEEGAnalysisOutputs"),
+			Path("L:/AITEMP/PhoOfflineEEGAnalysisOutputs"),
+			home.joinpath("AITEMP", "PhoOfflineEEGAnalysisOutputs"),
+			Path(__file__).resolve().parent.joinpath("output", "analyze_run_outputs"),
+		]
+	)
+	for candidate in candidates:
+		if candidate.exists():
+			return candidate
+	## END for candidate in candidates...
+
+	fallback = Path(__file__).resolve().parent.joinpath("output", "analyze_run_outputs")
+	fallback.mkdir(parents=True, exist_ok=True)
+	return fallback
+
+
+# Machine-local Databases root (Mac Dropbox, Windows E:, Colab, or PHO_DB_ROOT). Soft on import so Offline Data Manager can load SpectogramPlottingHelper without Windows paths.
+db_root_path = resolve_databases_root(require_exists=False)
 
 # eeg_recordings_file_path: Path = Path(r'E:/Dropbox (Personal)/Databases/UnparsedData/EmotivEpocX_EEGRecordings/fif')
 # headset_motion_recordings_file_path: Path = Path(r'E:/Dropbox (Personal)/Databases/UnparsedData/EmotivEpocX_EEGRecordings/MOTION_RECORDINGS/fif')
@@ -2043,17 +2068,12 @@ pho_log_to_LSL_recordings_path: Path = db_root_path.joinpath('UnparsedData/PhoLo
 ## These contain little LSL .fif files with names like: '20250808_062814_log.fif',
 
 eeg_analyzed_parent_export_path = db_root_path.joinpath('AnalysisData/MNE_preprocessed')
-pickled_data_path = db_root_path.joinpath('AnalysisData/MNE_preprocessed/PICKLED_COLLECTION')
-pickled_data_path.mkdir(exist_ok=True)
-assert pickled_data_path.exists(), f"'{pickled_data_path.as_posix()}' does not exist!"
+pickled_data_path = resolve_default_pickled_data_path(require_exists=False)
+if db_root_path.exists():
+	pickled_data_path.mkdir(parents=True, exist_ok=True)
 
-
-# outputs_root_folder: Path = Path('L:/AITEMP/PhoOfflineEEGAnalysisOutputs')
-outputs_root_folder: Path = Path('C:/AITEMP/PhoOfflineEEGAnalysisOutputs')
-assert outputs_root_folder.exists(), f"'{outputs_root_folder.as_posix()}' does not exist!"
-
-lab_recorder_output_path = Path("E:/Dropbox (Personal)/Databases/UnparsedData/LabRecorderStudies/sub-P001")
-assert lab_recorder_output_path.exists(), f"'{lab_recorder_output_path.as_posix()}' does not exist!"
+outputs_root_folder: Path = _resolve_outputs_root_folder()
+lab_recorder_output_path = db_root_path.joinpath("UnparsedData/LabRecorderStudies/sub-P001")
 
 
 
@@ -2064,6 +2084,10 @@ assert lab_recorder_output_path.exists(), f"'{lab_recorder_output_path.as_posix(
 
 
 if __name__ == "__main__":
+	assert db_root_path.exists(), f"'{db_root_path.as_posix()}' does not exist! Set PHO_DB_ROOT if needed."
+	assert pickled_data_path.exists(), f"'{pickled_data_path.as_posix()}' does not exist!"
+	assert outputs_root_folder.exists(), f"'{outputs_root_folder.as_posix()}' does not exist!"
+	assert lab_recorder_output_path.exists(), f"'{lab_recorder_output_path.as_posix()}' does not exist!"
 
 	# n_most_recent_sessions_to_preprocess: int = None # None means all sessions
 	n_most_recent_sessions_to_preprocess: int = 55

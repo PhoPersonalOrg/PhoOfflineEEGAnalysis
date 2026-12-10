@@ -4,7 +4,10 @@
 		{
 			"label": "Analyze Run",
 			"type": "process",
-			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
 			"args": ["main_analyze_run.py"],
 			"options": {
 				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"
@@ -19,7 +22,10 @@
 		{
 			"label": "Offline Manager",
 			"type": "process",
-			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
 			"args": ["run_offline_analysis_manager.py"],
 			"options": {
 				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"
@@ -34,7 +40,10 @@
 		{
 			"label": "Discover Sessions",
 			"type": "process",
-			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
 			"args": ["run_discover_sessions.py"],
 			"options": {
 				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"

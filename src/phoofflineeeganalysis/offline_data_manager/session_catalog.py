@@ -187,7 +187,8 @@ def inspect_xdf_stream_chips(xdf_path: Union[str, Path]) -> List[str]:
 def default_catalog_path(pickled_data_path: Optional[Path] = None) -> Path:
     """Default SQLite path under PICKLED_COLLECTION/session_catalog/sessions.sqlite."""
     if pickled_data_path is None:
-        pickled_data_path = Path(r"E:/Dropbox (Personal)/Databases/AnalysisData/MNE_preprocessed/PICKLED_COLLECTION")
+        from phoofflineeeganalysis.offline_data_manager.app_paths import resolve_default_pickled_data_path
+        pickled_data_path = resolve_default_pickled_data_path(require_exists=False)
     root = Path(pickled_data_path).joinpath("session_catalog")
     root.mkdir(parents=True, exist_ok=True)
     return root.joinpath("sessions.sqlite")
@@ -334,10 +335,20 @@ class SessionCatalog:
     @staticmethod
     def _try_parse_recording_datetime(path: Path) -> Optional[datetime]:
         try:
-            dt = HistoricalData.extract_datetime_from_filename(path.name)
+            dt = HistoricalData.extract_datetime_from_path(path)
             return _ensure_aware(dt)
         except ValueError:
             return None
+
+
+    @staticmethod
+    def display_filename_for_xdf_path(path: Union[str, Path], stored_filename: Optional[str] = None) -> str:
+        """UI label for an XDF path: prefer ``session_*`` parent when basename is generic ``recording.xdf``."""
+        p = Path(path)
+        basename = (stored_filename or p.name or "session.xdf").strip() or "session.xdf"
+        if basename.lower() == "recording.xdf" and p.parent.name.startswith("session_"):
+            return p.parent.name
+        return basename
 
 
     @staticmethod
@@ -363,7 +374,7 @@ class SessionCatalog:
         else:
             dir_list = [Path(p) for p in dirs]
         ext = recordings_extensions if recordings_extensions is not None else [".xdf"]
-        found = list(HistoricalData.get_recording_files(recordings_dir=dir_list, recordings_extensions=ext))
+        found = list(HistoricalData.get_recording_files(recordings_dir=dir_list, recordings_extensions=ext, recursive=True))
         if n_most_recent is not None and n_most_recent > 0:
             found = found[:n_most_recent]
 

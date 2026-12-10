@@ -512,7 +512,11 @@ class OfflineDataManagerService:
                 streams_val = getattr(row, "streams", None)
                 streams_list = list(streams_val) if isinstance(streams_val, (list, tuple)) else []
                 xdf_p = _clean_optional_str(getattr(row, "xdf_path", None))
-                fname = _clean_optional_str(getattr(row, "xdf_filename", None)) or (Path(xdf_p).name if xdf_p else "session.xdf")
+                stored_fname = _clean_optional_str(getattr(row, "xdf_filename", None))
+                if xdf_p:
+                    fname = SessionCatalog.display_filename_for_xdf_path(xdf_p, stored_filename=stored_fname)
+                else:
+                    fname = stored_fname or "session.xdf"
                 coverage: Dict[str, Any] = {}
                 if xdf_p:
                     try:

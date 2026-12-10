@@ -99,3 +99,53 @@ def test_refresh_status_from_recipe_partial_when_incomplete(tmp_path: Path) -> N
     coverage = sc.refresh_status_from_recipe(xdf, expected, required_goals=["spectogram", "eeg_bandpower"])
     assert coverage["status"] == "partial"
     assert sc.load_sessions_dataframe().iloc[0]["status"] == "partial"
+
+
+def test_discover_nested_flutter_session_recording_xdf(tmp_path: Path) -> None:
+    """Recursive discover finds session_*/recording.xdf and parses datetime from the parent folder."""
+    root = tmp_path / "EmotivSessions"
+    session_dir = root / "session_2026-12-08T15-32-15.936809"
+    session_dir.mkdir(parents=True)
+    recording = session_dir / "recording.xdf"
+    recording.write_bytes(b"XDF:")
+
+    db_path = tmp_path / "sessions.sqlite"
+    sc = SessionCatalog(db_path)
+    n = sc.discover_and_upsert(root)
+    assert n == 1
+
+    df = sc.load_sessions_dataframe()
+    assert len(df) == 1
+    row = df.iloc[0]
+    assert Path(row["xdf_path"]).resolve() == recording.resolve()
+    assert row["xdf_filename"] == "recording.xdf"
+    assert Path(row["source_root"]).resolve() == root.resolve()
+    rec_dt = row["recording_datetime"]
+    assert isinstance(rec_dt, datetime)
+    assert rec_dt.replace(tzinfo=None) == datetime(2026, 12, 8, 15, 32, 15)
+
+
+def test_discover_flat_labrecorder_xdf_still_works(tmp_path: Path) -> None:
+    lab_dir = tmp_path / "sub-P001"
+    lab_dir.mkdir()
+    xdf = lab_dir / "LabRecorder_Apogee_2025-11-04T105347.435Z_eeg.xdf"
+    xdf.write_bytes(b"XDF:")
+
+    sc = SessionCatalog(tmp_path / "sessions.sqlite")
+    n = sc.discover_and_upsert(lab_dir)
+    assert n == 1
+    row = sc.load_sessions_dataframe().iloc[0]
+    assert row["xdf_filename"] == xdf.name
+    rec_dt = row["recording_datetime"]
+    assert isinstance(rec_dt, datetime)
+    assert rec_dt.replace(tzinfo=None) == datetime(2025, 11, 4, 10, 53, 47)
+
+
+def test_display_filename_for_flutter_recording_xdf() -> None:
+    nested = Path("/data/EmotivSessions/session_2026-12-08T15-32-15.936809/recording.xdf")
+    assert SessionCatalog.display_filename_for_xdf_path(nested) == "session_2026-12-08T15-32-15.936809"
+    assert SessionCatalog.display_filename_for_xdf_path(nested, stored_filename="recording.xdf") == "session_2026-12-08T15-32-15.936809"
+
+    flat = Path("/data/sub-P001/LabRecorder_2025-11-04T105347.xdf")
+    assert SessionCatalog.display_filename_for_xdf_path(flat) == "LabRecorder_2025-11-04T105347.xdf"
+    assert SessionCatalog.display_filename_for_xdf_path(flat, stored_filename="LabRecorder_2025-11-04T105347.xdf") == "LabRecorder_2025-11-04T105347.xdf"

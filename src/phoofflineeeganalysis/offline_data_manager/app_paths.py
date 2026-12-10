@@ -33,7 +33,43 @@ DEFAULT_PROCESS_DEFAULTS: Dict[str, Any] = {
 }
 
 # Same fallback used by ``main_analyze_run.pickled_data_path`` / session_catalog defaults.
-DEFAULT_PICKLED_DATA_PATH = Path(r"E:/Dropbox (Personal)/Databases/AnalysisData/MNE_preprocessed/PICKLED_COLLECTION")
+_WINDOWS_DB_ROOT = Path(r"E:/Dropbox (Personal)/Databases")
+_PICKLED_REL = Path("AnalysisData/MNE_preprocessed/PICKLED_COLLECTION")
+
+
+def resolve_databases_root(*, require_exists: bool = False) -> Path:
+    """Return the Databases root for this machine (env override, then common Dropbox locations)."""
+    env_root = os.environ.get("PHO_DB_ROOT", "").strip()
+    candidates: List[Path] = []
+    if env_root:
+        candidates.append(Path(env_root).expanduser())
+    home = Path.home()
+    candidates.extend(
+        [
+            home.joinpath("Dropbox (Personal)", "Databases"),
+            home.joinpath("Dropbox", "Databases"),
+            _WINDOWS_DB_ROOT,
+            Path("/content/drive/MyDrive/Databases"),
+        ]
+    )
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    ## END for candidate in candidates...
+
+    if require_exists:
+        tried = ", ".join(p.as_posix() for p in candidates) or "(none)"
+        raise FileNotFoundError(f"No Databases root found. Tried: {tried}. Set PHO_DB_ROOT to override.")
+    return candidates[0] if candidates else _WINDOWS_DB_ROOT
+
+
+def resolve_default_pickled_data_path(*, require_exists: bool = False) -> Path:
+    """``{Databases}/AnalysisData/MNE_preprocessed/PICKLED_COLLECTION`` for this machine."""
+    return resolve_databases_root(require_exists=require_exists).joinpath(_PICKLED_REL)
+
+
+# Prefer the first existing machine path; keep Windows path as last-resort default for serialization.
+DEFAULT_PICKLED_DATA_PATH = resolve_default_pickled_data_path(require_exists=False)
 
 
 def _deep_merge_process_defaults(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
@@ -434,4 +470,6 @@ __all__ = [
     "default_paths_yaml",
     "default_local_paths_yaml",
     "default_media_sources_yaml",
+    "resolve_databases_root",
+    "resolve_default_pickled_data_path",
 ]
