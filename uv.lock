@@ -292,6 +292,29 @@ wheels = [
 ]
 
 [[package]]
+name = "arviz"
+version = "0.23.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "h5netcdf" },
+    { name = "h5py" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pandas" },
+    { name = "platformdirs" },
+    { name = "scipy" },
+    { name = "setuptools" },
+    { name = "typing-extensions" },
+    { name = "xarray" },
+    { name = "xarray-einstats" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f3/c9/9c853633715f972eecc20995763c6e3005a3afcdcf47e39d20cd1c2889cd/arviz-0.23.4.tar.gz", hash = "sha256:611be826995066036c9443ea98d11486c279ef3da3b6cdc5c0816fab434115b9", size = 1592968, upload-time = "2026-02-04T17:57:53.664Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/44/1f/227f9cb7edcd3e14ab05928f3db00e9d595c0f269c87bf35f565ce44941b/arviz-0.23.4-py3-none-any.whl", hash = "sha256:c46c7faf8a06abadc9b5b64000584062ecbc20c2298e2bd6dfba04bb01a684ca", size = 1673773, upload-time = "2026-02-04T17:57:51.778Z" },
+]
+
+[[package]]
 name = "asciitree"
 version = "0.3.3"
 source = { registry = "https://pypi.org/simple" }
@@ -730,6 +753,26 @@ wheels = [
 ]
 
 [[package]]
+name = "chi-drm"
+version = "1.0.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "arviz" },
+    { name = "myokit" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pints" },
+    { name = "plotly" },
+    { name = "scipy" },
+    { name = "tqdm" },
+    { name = "xarray" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1c/26/ba8d6a111cdfcbaafc227caf0b8f9463f0cf36f54e24abfc0e998973355e/chi_drm-1.0.3.tar.gz", hash = "sha256:ebc1c7853311afbbc1fd0b1ddc31d3f59537d18a938567ae7acc38c8e9456928", size = 169536, upload-time = "2025-09-27T10:31:26.195Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/29/fa/68eb81523711970e8fc967ae48894981f071e4856e4044e06fba5822cd1f/chi_drm-1.0.3-py3-none-any.whl", hash = "sha256:293f136baaa79c09fa4c9deb7011f39529978e098c0476d109f4effe5013c1b4", size = 190658, upload-time = "2025-09-27T10:31:24.676Z" },
+]
+
+[[package]]
 name = "click"
 version = "8.3.2"
 source = { registry = "https://pypi.org/simple" }
@@ -748,6 +791,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/27/fb/576f067976d320f5f0114a8d9fa1215425441bb35627b1993e5afd8111e5/cloudpickle-3.1.2.tar.gz", hash = "sha256:7fda9eb655c9c230dab534f1983763de5835249750e85fbcef43aaa30a9a2414", size = 22330, upload-time = "2025-11-03T09:25:26.604Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/39/799be3f2f0f38cc727ee3b4f1445fe6d5e4133064ec2e4115069418a5bb6/cloudpickle-3.1.2-py3-none-any.whl", hash = "sha256:9acb47f6afd73f60dc1df93bb801b472f05ff42fa6c84167d25cb206be1fbf4a", size = 22228, upload-time = "2025-11-03T09:25:25.534Z" },
+]
+
+[[package]]
+name = "cma"
+version = "4.6.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/03/21/37ceb4618fb381b38e584ec91ee14a62cf544f917e59e771e44684b19cb3/cma-4.6.0.tar.gz", hash = "sha256:0445d917d17d0a67f32564ac3f5abfe31bf52bd94cda5a54826a6f13efa83a18", size = 345459, upload-time = "2026-11-15T20:22:31.233Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/68/d4/a591dd5ab88bd701cc6eb99cff506a9bf4a59844aec2a715dfc41b320e47/cma-4.6.0-py3-none-any.whl", hash = "sha256:96c76678756d36b600ce6150caa30a62933fc652b4e22cc987746a2b1561db6a", size = 357022, upload-time = "2026-11-15T20:22:29.669Z" },
 ]
 
 [[package]]
@@ -855,6 +910,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/c6/2a/65274c13327f637ec13af8d39f2cf579d9ebe7a0e683696b5f05236d2805/comtypes-1.4.16.tar.gz", hash = "sha256:cd66d1add01265cface4df51ba1e31cd1657e04463c281c802e737e79e1ba93c", size = 260252, upload-time = "2026-03-02T23:11:42.413Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5f/7c/0eb685107290b6221c03c46d39214a4e42a124189691cb83ae3228257f46/comtypes-1.4.16-py3-none-any.whl", hash = "sha256:e18d85179ff12955524c5a8c3bc09cb3c0d890f1da4d7123d14244c7b78f84c8", size = 296230, upload-time = "2026-03-02T23:11:41.049Z" },
+]
+
+[[package]]
+name = "configparser"
+version = "7.3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/05/b6/0740835503f8d6201154a6eb9fba37e1462fa9c21f363c28bbb972daaa3a/configparser-7.3.0.tar.gz", hash = "sha256:2e148379c75806e4ab879bea6245774c65b6206236f4b3d74d8231cb1c46c741", size = 55161, upload-time = "2026-10-22T16:24:31.432Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/48/07/6e0660b7d5012a4ad4459da74135f6487d51de5c8e43a80a5bc603f195b2/configparser-7.3.0-py3-none-any.whl", hash = "sha256:301444a02c87d115db7fb76eb8900cb5f79e1cb667c7e86537308dd822584a6a", size = 17044, upload-time = "2026-10-22T16:24:30.353Z" },
 ]
 
 [[package]]
@@ -1181,11 +1245,12 @@ wheels = [
 
 [[package]]
 name = "dose-analysis-python"
-version = "0.3.3"
+version = "0.3.1"
 source = { editable = "../Dose-Analysis-Python" }
 dependencies = [
     { name = "bionetgen" },
     { name = "bokeh" },
+    { name = "chi-drm" },
     { name = "cython" },
     { name = "dash" },
     { name = "fastapi" },
@@ -1198,12 +1263,11 @@ dependencies = [
     { name = "pandas" },
     { name = "prophet" },
     { name = "pylsl" },
-    { name = "pyqt5" },
-    { name = "pyqt5-qt5", marker = "sys_platform != 'win32'" },
-    { name = "pyqtgraph" },
+    { name = "pyqt6" },
     { name = "pysb" },
     { name = "pysb-pkpd" },
     { name = "pyvipr" },
+    { name = "qtpy" },
     { name = "seaborn" },
     { name = "statsmodels" },
     { name = "tqdm" },
@@ -1215,6 +1279,7 @@ dependencies = [
 requires-dist = [
     { name = "bionetgen", specifier = ">=0.8.6" },
     { name = "bokeh", specifier = ">=3.1.1,<4" },
+    { name = "chi-drm", specifier = ">=1.0.3" },
     { name = "cython" },
     { name = "dash", specifier = ">=2.10.2,<3" },
     { name = "fastapi", specifier = ">=0.136.1" },
@@ -1227,12 +1292,11 @@ requires-dist = [
     { name = "pandas" },
     { name = "prophet", specifier = ">=1.1.4,<2" },
     { name = "pylsl", specifier = ">=1.18.2" },
-    { name = "pyqt5", specifier = ">=5.15.7,<6" },
-    { name = "pyqt5-qt5", specifier = "==5.15.2" },
-    { name = "pyqtgraph", specifier = ">=0.14.0" },
+    { name = "pyqt6", specifier = ">=6.4.2" },
     { name = "pysb", specifier = ">=1.17.0" },
     { name = "pysb-pkpd", git = "https://github.com/CommanderPho/pysb-pkpd.git" },
     { name = "pyvipr", specifier = ">=1.0.7" },
+    { name = "qtpy", specifier = ">=2.4.3" },
     { name = "seaborn", specifier = ">=0.12.2,<0.13" },
     { name = "statsmodels", specifier = ">=0.14.0,<0.15" },
     { name = "tqdm", specifier = ">=4.65.0,<5" },
@@ -3601,6 +3665,22 @@ wheels = [
 ]
 
 [[package]]
+name = "myokit"
+version = "1.41.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "configparser" },
+    { name = "lxml" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "setuptools" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/26/ab/3c5b3abb682416131ce1159a5c9ff585f320977c4589d390ac4a351fd49e/myokit-1.41.0.tar.gz", hash = "sha256:bc67aa5d6a62dc7e37b754c34582a72f4162b8f3a01329dac16615516197312d", size = 1744740, upload-time = "2026-11-19T17:59:32.222Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/99/8e/7fa24d5fd9c25194e4bc767e783b213a8b711642d1326a18619f2d48f480/myokit-1.41.0-py3-none-any.whl", hash = "sha256:2e91e5191d04bdf85b2a010d3b856ca40f5a949a66b55193eb8772a92cbd1e41", size = 1257502, upload-time = "2026-11-19T17:59:24.856Z" },
+]
+
+[[package]]
 name = "mypy-extensions"
 version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4855,6 +4935,23 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/20/bb/52b15ddf7b7706ed591134a895dbf6e41c8348171fb635e655e0a4bbb0ea/pint-0.24.4.tar.gz", hash = "sha256:35275439b574837a6cd3020a5a4a73645eb125ce4152a73a2f126bf164b91b80", size = 342225, upload-time = "2024-11-07T16:29:46.061Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/16/bd2f5904557265882108dc2e04f18abc05ab0c2b7082ae9430091daf1d5c/Pint-0.24.4-py3-none-any.whl", hash = "sha256:aa54926c8772159fcf65f82cc0d34de6768c151b32ad1deb0331291c38fe7659", size = 302029, upload-time = "2024-11-07T16:29:43.976Z" },
+]
+
+[[package]]
+name = "pints"
+version = "0.6.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cma" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "tabulate" },
+    { name = "threadpoolctl" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/cc/37/2b8c9d653216a7de78c274165c6e77478d481ac863e6613bed630667a93d/pints-0.6.1.tar.gz", hash = "sha256:012e6010b273b357d9d2ac7030fb323a3343f9e7753d64cf7d2e9fa720ac26d8", size = 216966, upload-time = "2026-03-06T12:12:52.058Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/12/88/c3498e9c511d1763ee4412c7ac2d9f42a711f1eac4f7d72b06cc20c10672/pints-0.6.1-py3-none-any.whl", hash = "sha256:879a9cfc4076ecc1b04e995cad61ae123f774737f30509e8e4916fa26d370289", size = 290236, upload-time = "2026-03-06T12:12:50.291Z" },
 ]
 
 [[package]]
@@ -7640,6 +7737,20 @@ complete = [
     { name = "scipy" },
     { name = "seaborn" },
     { name = "zarr" },
+]
+
+[[package]]
+name = "xarray-einstats"
+version = "0.9.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "xarray" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f1/10/ef474494a7f2102ec4c02352c723fa282c6237b600565eb82ee354291211/xarray_einstats-0.9.1.tar.gz", hash = "sha256:39b373deed43592c41d3fbf8863af62e19e01c1ae553ae5ff059a8df78d995c6", size = 33327, upload-time = "2025-06-18T15:53:28.499Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/17/8b/ed2f0f49385c3d7739cd4699954add26e8f09a372a0c3f04f2bde32fcea2/xarray_einstats-0.9.1-py3-none-any.whl", hash = "sha256:777339524e85d066f2ef9ed1e3a3fb63aead4c1065fd1406f30dfa4de58ce063", size = 39043, upload-time = "2025-06-18T15:53:24.088Z" },
 ]
 
 [[package]]
