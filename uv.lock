@@ -3853,6 +3853,7 @@ dependencies = [
     { name = "jupyter-bokeh" },
     { name = "klepto" },
     { name = "matplotlib" },
+    { name = "nptyping" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "panel" },
@@ -3885,6 +3886,7 @@ requires-dist = [
     { name = "jupyter-bokeh", specifier = ">=3.0.7,<4.0.0" },
     { name = "klepto", specifier = ">=0.2.2,<0.3.0" },
     { name = "matplotlib", specifier = ">=3.6.3,<4.0.0" },
+    { name = "nptyping", specifier = ">=2.5.0,<3.0.0" },
     { name = "numba", marker = "extra == 'acceleration'", specifier = ">=0.56.4,<0.57.0" },
     { name = "numpy", specifier = ">=1.20,<2.0" },
     { name = "pandas", specifier = "==1.5.3" },
@@ -3976,6 +3978,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/29/0a/1a6ed44b038484a064a0ac8e5f96aae6ddb8768789145cf7e65e699b324b/npe2-0.8.2.tar.gz", hash = "sha256:6e41cc1f2c873257d864980dd281b5bb649a84cef02feeb0cdda1a9d23fd8f8b", size = 122768, upload-time = "2026-04-04T20:55:11.9Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/52/a6/f318fbc7bbb62361d36cb694f399f765f57fb282fdadc3aa2fef4dafd62d/npe2-0.8.2-py3-none-any.whl", hash = "sha256:80eff5fef50352cf0f3407c4c1122a7ae186aede40a21fd595cf91988cd55a9d", size = 93921, upload-time = "2026-04-04T20:55:10.552Z" },
+]
+
+[[package]]
+name = "nptyping"
+version = "2.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e1/b7/ffe533358c32506b1708feec0fb04ba0a35a959a94163fff5333671909da/nptyping-2.5.0.tar.gz", hash = "sha256:e3d35b53af967e6fb407c3016ff9abae954d3a0568f7cc13a461084224e8e20a", size = 71623, upload-time = "2023-02-20T21:57:11.814Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b1/28/92edc05378175de13a3d4986cee7531853634a22b7e5e21a988fa84fde3f/nptyping-2.5.0-py3-none-any.whl", hash = "sha256:764e51836faae33a7ae2e928af574cfb701355647accadcc89f2ad793630b7c8", size = 37602, upload-time = "2023-02-20T21:57:09.61Z" },
 ]
 
 [[package]]
