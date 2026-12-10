@@ -3,3 +3,4 @@ phopylslhelper = { path = "../{ACTIVE_DEV_PATH_PREFIX}PhoPyLSLhelper", editable 
 phopymnehelper = { path = "../{ACTIVE_DEV_PATH_PREFIX}PhoPyMNEHelper", editable = true }
 py-pho-timeline = { path = "../{ACTIVE_DEV_PATH_PREFIX}pyPhoTimeline", editable = true }
 mne = { path = "../{ACTIVE_DEV_PATH_PREFIX}mne-python", editable = true }
+phoemotivepocsensor3d = { path = "../phoEmotivEpocSensor3D", editable = true }

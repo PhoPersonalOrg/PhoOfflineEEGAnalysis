@@ -9,6 +9,9 @@
 		},
 		{
 			"path": "../mnelab"
+		},
+		{
+			"path": "../pyPhoTimeline"
 		}
 	],
 	"settings": {

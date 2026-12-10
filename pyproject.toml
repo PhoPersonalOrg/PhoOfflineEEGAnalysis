@@ -117,6 +117,7 @@ mne = { path = "../mne-python", editable = true }
 phopymnehelper = { path = "../PhoPyMNEHelper", editable = true }
 py-pho-timeline = { path = "../pyPhoTimeline", editable = true }
 phopylslhelper = { path = "../PhoPyLSLhelper", editable = true }
+phoemotivepocsensor3d = { path = "../phoEmotivEpocSensor3D", editable = true }
 
 [tool.pyrefly]
 project-includes = [
