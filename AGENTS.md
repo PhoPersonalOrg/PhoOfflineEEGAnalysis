@@ -1,0 +1,18 @@
+## Learned User Preferences
+
+- Never add fallbacks or optional-import guards for core libraries (`phopymnehelper`, `pyphotimeline`, `phopylslhelper`, etc.); all of them are required dependencies.
+- When committing, stage only the agent's own changes; other agents often have uncommitted work in the same tree.
+- Prefer PyQt for desktop GUI work.
+- Expose useful run scripts as ActionButtons in the `.code-workspace` files (e.g. `PhoOfflineEEGAnalysis_OnlyImportant.code-workspace`).
+
+## Learned Workspace Facts
+
+- PhoOfflineEEGAnalysis default branch is `main`; PhoPyMNEHelper, PhoPyLSLhelper and pyPhoTimeline use `master` (no `main`). Day-to-day work happens on `develop`.
+- The Offline Analysis Manager ("PODM", `run_offline_analysis_manager.py`) replaced `run_session_calendar.py`; its code lives in `src/phoofflineeeganalysis/offline_data_manager/` (session_catalog, media_catalog, computation_recipe, calendar -> pyPhoTimeline IPC handoff).
+- The session catalog tracks per-computation provenance (which computations ran with which parameters), so newly added computations show up as needed for previously computed sessions.
+- Batch processing runs through `main_analyze_run.py` (`process_XDFs_main`), which also updates the discovery/compute catalog.
+- Cross-session analyses live in `src/phoofflineeeganalysis/analysis/cross_session/` (registry, cohort_runner); the Qt + Jupyter Batch Analysis Lab lives in `src/phoofflineeeganalysis/batch_lab/`.
+- Webcam behavior-video analyses live in `src/phoofflineeeganalysis/behavior_video/`; screen-recording analyses live in PhoPyMNEHelper `analysis/computations/specific/screen_recording` as `SpecificComputationBase` nodes run via `ScreenRecordingRegistryHelper`, bridged by `offline_data_manager/screen_recording_analysis.py`.
+- Video catalog CLI is `pho-video-catalog` (`video_catalog_cli:main`); it resolves .mkv -> .mp4 duplicates and consolidates copies under `H:\PhoBehaviorProject\RECORDINGS` in WebcamRecordings / ScreenRecordings / EyeRecordings subfolders.
+- Recorder filename datetimes are local wall-clock time while XDF times are real UTC; the calendar uses naive-as-UTC day keys (`MediaCatalog.load_videos_df` has opt-in `localize_naive`).
+- The analysis artifact folder used on this machine is `F:\FastSwap\Databases\AnalysisData\MNE_preprocessed\PICKLED_COLLECTION`.
