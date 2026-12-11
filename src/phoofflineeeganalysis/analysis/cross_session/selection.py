@@ -14,7 +14,7 @@ from phoofflineeeganalysis.offline_data_manager.session_catalog import SessionCa
 
 
 def _as_local_date(value, timezone_name: str) -> Optional[date]:
-    if value is None or (isinstance(value, float) and pd.isna(value)):
+    if value is None or value is pd.NaT or (isinstance(value, float) and pd.isna(value)):
         return None
     if isinstance(value, date) and not isinstance(value, datetime):
         return value

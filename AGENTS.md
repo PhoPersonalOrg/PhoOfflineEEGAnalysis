@@ -4,6 +4,8 @@
 - When committing, stage only the agent's own changes; other agents often have uncommitted work in the same tree.
 - Prefer PyQt for desktop GUI work.
 - Expose useful run scripts as ActionButtons in the `.code-workspace` files (e.g. `PhoOfflineEEGAnalysis_OnlyImportant.code-workspace`).
+- Show times of day in 12-hour format with an a/p suffix (e.g. `8:55a`, `11:50p`), never 24h, in both PODM and the timeline.
+- The environment must keep resolving and working on both Windows x64 and macOS arm64; platform-specific dependency fixes (uv overrides/markers) must not break the other platform.
 
 ## Learned Workspace Facts
 
@@ -15,4 +17,5 @@
 - Webcam behavior-video analyses live in `src/phoofflineeeganalysis/behavior_video/`; screen-recording analyses live in PhoPyMNEHelper `analysis/computations/specific/screen_recording` as `SpecificComputationBase` nodes run via `ScreenRecordingRegistryHelper`, bridged by `offline_data_manager/screen_recording_analysis.py`.
 - Video catalog CLI is `pho-video-catalog` (`video_catalog_cli:main`); it resolves .mkv -> .mp4 duplicates and consolidates copies under `H:\PhoBehaviorProject\RECORDINGS` in WebcamRecordings / ScreenRecordings / EyeRecordings subfolders.
 - Recorder filename datetimes are local wall-clock time while XDF times are real UTC; the calendar uses naive-as-UTC day keys (`MediaCatalog.load_videos_df` has opt-in `localize_naive`).
+- FlutterEpocEEG app sessions live under `E:\Dropbox (Personal)\Apps\FlutterEpocEEG\EmotivSessions\session_<local-datetime>\recording.xdf`; every file is named `recording.xdf`, so anything keyed by bare XDF filename collides (key by full path or meas_date instead).
 - The analysis artifact folder used on this machine is `F:\FastSwap\Databases\AnalysisData\MNE_preprocessed\PICKLED_COLLECTION`.
