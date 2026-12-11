@@ -36,6 +36,10 @@ def is_behavior_video_record(rec: Optional[Dict[str, Any]]) -> bool:
     return isinstance(rec, dict) and rec.get("kind") == "video" and str(rec.get("category") or "") in BEHAVIOR_VIDEO_CATEGORIES
 
 
+def is_interaction_record(rec: Optional[Dict[str, Any]]) -> bool:
+    return isinstance(rec, dict) and (rec.get("kind") == "events" or str(rec.get("category") or "") == "InteractionEvents")
+
+
 def _ensure_detail_utc_day(day_date: datetime) -> datetime:
     if day_date.tzinfo is None:
         day_date = day_date.replace(tzinfo=timezone.utc)
@@ -141,6 +145,7 @@ class DayRecordRowWidget(QWidget):
             label_map = {
                 "Screenshots": "Screenshot",
                 "AudioRecordings": "Audio",
+                "InteractionEvents": "Interaction",
             }
             badge_text = label_map.get(category, f"Video:{category}")
             badge = QLabel(badge_text, self)
@@ -180,6 +185,9 @@ class DayRecordRowWidget(QWidget):
         behavior_chip = f"Behavior: {record.get('behavior_status') or 'pending'}" if is_behavior_video_record(record) else None
         if behavior_chip:
             chips.append(behavior_chip)
+        interaction_chip = f"Interaction: {record.get('interaction_status') or 'pending'}" if is_interaction_record(record) else None
+        if interaction_chip:
+            chips.append(interaction_chip)
         if chips:
             chip_row = QHBoxLayout()
             chip_row.setContentsMargins(0, 1, 0, 0)
@@ -201,6 +209,9 @@ class DayRecordRowWidget(QWidget):
                 if behavior_chip and chip_txt == behavior_chip and record.get("behavior_status"):
                     chip.setStyleSheet(DesignTokens.status_badge_qss(str(record.get("behavior_status"))))
                     chip.setToolTip("Behavior features (presence / movement / drinking / medication candidates)")
+                if interaction_chip and chip_txt == interaction_chip and record.get("interaction_status"):
+                    chip.setStyleSheet(DesignTokens.status_badge_qss(str(record.get("interaction_status"))))
+                    chip.setToolTip("Interaction events (focus, windows, UI actions, switch rate)")
                 chip_row.addWidget(chip)
             ## END for chip_txt in chips...
 
@@ -216,6 +227,7 @@ class DayDetailPanel(QFrame):
     openSessionsInTimelineRequested = pyqtSignal(list, str)  # (records: List[Dict[str, Any]], mode: 'append' | 'replace')
     openBatchLabRequested = pyqtSignal(list)  # records: List[Dict[str, Any]]
     computeBehaviorRequested = pyqtSignal(list, bool)  # (webcam video records, force recompute)
+    computeInteractionRequested = pyqtSignal(list, bool)  # (interaction JSONL records, force recompute)
     statusMessage = pyqtSignal(str, int)
 
     _TABS: Tuple[Tuple[str, str], ...] = (
@@ -224,6 +236,7 @@ class DayDetailPanel(QFrame):
         ("video", "Video"),
         ("screenshot", "Screenshots"),
         ("audio", "Audio"),
+        ("events", "Interaction"),
     )
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -299,6 +312,12 @@ class DayDetailPanel(QFrame):
         self.btn_compute_behavior.setToolTip("LMB: Run behavior analyses for selected webcam video(s), or all webcam videos in the selected day(s) if none selected\nShift+LMB: Force recompute (ignore cached features)")
         self.btn_compute_behavior.clicked.connect(self._on_compute_behavior_clicked)
         sec_row.addWidget(self.btn_compute_behavior)
+
+        self.btn_compute_interaction = QPushButton("Interaction", self)
+        self.btn_compute_interaction.setEnabled(False)
+        self.btn_compute_interaction.setToolTip("LMB: Run interaction analyses for selected JSONL log(s), or all interaction logs in the selected day(s) if none selected\nShift+LMB: Force recompute")
+        self.btn_compute_interaction.clicked.connect(self._on_compute_interaction_clicked)
+        sec_row.addWidget(self.btn_compute_interaction)
         root.addLayout(sec_row)
 
         cta_row = QHBoxLayout()
@@ -454,6 +473,27 @@ class DayDetailPanel(QFrame):
         self.computeBehaviorRequested.emit(list(targets), bool(QApplication.keyboardModifiers() & Qt.ShiftModifier))
 
 
+    def day_interaction_records(self) -> List[Dict[str, Any]]:
+        return [r for r in self._all_records if is_interaction_record(r)]
+
+
+    def interaction_target_records(self) -> List[Dict[str, Any]]:
+        """JSONL logs for interaction compute: selected rows, else all day logs when nothing is selected."""
+        sel = [r for r in self.selected_records() if is_interaction_record(r)]
+        if sel:
+            return sel
+        if not self.selected_records():
+            return self.day_interaction_records()
+        return []
+
+
+    def _on_compute_interaction_clicked(self) -> None:
+        targets = self.interaction_target_records()
+        if not targets:
+            return
+        self.computeInteractionRequested.emit(list(targets), bool(QApplication.keyboardModifiers() & Qt.ShiftModifier))
+
+
     def compute_target_eeg_records(self) -> List[Dict[str, Any]]:
         """EEG sessions for Compute: explicit multi/single selection, else all day EEG when nothing is selected."""
         sel_eeg = self.selected_eeg_records()
@@ -575,6 +615,10 @@ class DayDetailPanel(QFrame):
         self.btn_compute_behavior.setEnabled(len(behavior_targets) >= 1 and not self._job_running)
         self.btn_compute_behavior.setText(f"Behavior ({len(behavior_targets)})" if len(behavior_targets) > 1 else "Behavior")
 
+        interaction_targets = self.interaction_target_records()
+        self.btn_compute_interaction.setEnabled(len(interaction_targets) >= 1 and not self._job_running)
+        self.btn_compute_interaction.setText(f"Interaction ({len(interaction_targets)})" if len(interaction_targets) > 1 else "Interaction")
+
         batch_targets = compute_targets
         self.btn_open_batch_lab.setEnabled(len(batch_targets) >= 1)
         if len(batch_targets) > 1:
@@ -671,6 +715,7 @@ class DayDetailPanel(QFrame):
             menu.addSeparator()
 
         self._add_behavior_actions(menu, rec)
+        self._add_interaction_actions(menu, rec)
 
         act_reveal = menu.addAction("Reveal in Explorer")
         act_reveal.triggered.connect(lambda _checked=False: self._reveal_record(rec))
@@ -702,6 +747,31 @@ class DayDetailPanel(QFrame):
             act_day = menu.addAction(f"Run Behavior Analysis for All {sel_lbl} Webcam Videos ({len(day_videos)})")
             act_day.setEnabled(enabled)
             act_day.triggered.connect(lambda _checked=False, recs=list(day_videos): self.computeBehaviorRequested.emit(recs, False))
+            added = True
+        if added:
+            menu.addSeparator()
+
+
+    def _add_interaction_actions(self, menu: QMenu, rec: Optional[Dict[str, Any]]) -> None:
+        sel_logs = [r for r in self.selected_records() if is_interaction_record(r)]
+        target = sel_logs if (rec is not None and rec in sel_logs) else ([rec] if is_interaction_record(rec) else [])
+        day_logs = self.day_interaction_records()
+        enabled = not self._job_running
+        added = False
+        if target:
+            n_lbl = f" {len(target)} Logs" if len(target) > 1 else ""
+            act = menu.addAction(f"Run Interaction Analysis{n_lbl}")
+            act.setEnabled(enabled)
+            act.triggered.connect(lambda _checked=False, recs=list(target): self.computeInteractionRequested.emit(recs, False))
+            act_force = menu.addAction(f"Re-run Interaction Analysis{n_lbl} (force)")
+            act_force.setEnabled(enabled)
+            act_force.triggered.connect(lambda _checked=False, recs=list(target): self.computeInteractionRequested.emit(recs, True))
+            added = True
+        if len(day_logs) > len(target):
+            sel_lbl = "Selection" if len(self._current_days) > 1 else "Day"
+            act_day = menu.addAction(f"Run Interaction Analysis for All {sel_lbl} Logs ({len(day_logs)})")
+            act_day.setEnabled(enabled)
+            act_day.triggered.connect(lambda _checked=False, recs=list(day_logs): self.computeInteractionRequested.emit(recs, False))
             added = True
         if added:
             menu.addSeparator()

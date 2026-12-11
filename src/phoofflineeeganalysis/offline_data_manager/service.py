@@ -556,6 +556,7 @@ class OfflineDataManagerService:
             m_days = pd.to_datetime(media_df["recording_day_date"], utc=True, errors="coerce")
             m_mask = m_days.map(_day_in_selection)
             behavior_by_path = self.behavior_status()
+            interaction_by_path = self.interaction_status()
             for row in media_df.loc[m_mask].itertuples():
                 rec_dt = getattr(row, "recording_datetime", None)
                 if isinstance(rec_dt, pd.Timestamp):
@@ -576,6 +577,7 @@ class OfflineDataManagerService:
                         "source_root": _clean_optional_str(getattr(row, "source_root", None)),
                         "consolidated_path": _clean_optional_str(getattr(row, "consolidated_path", None)),
                         "behavior_status": (behavior_by_path.get(str(Path(v_path).resolve())) or {}).get("status") if v_path else None,
+                        "interaction_status": (interaction_by_path.get(str(Path(v_path).resolve())) or {}).get("status") if v_path else None,
                     }
                 )
             ## END for row in media_df.loc[m_mask].itertuples()...
@@ -648,6 +650,56 @@ class OfflineDataManagerService:
         store = BehaviorStore(recipe_from_process_defaults(self.paths.process_defaults).get("output_root"))
         intervals, timeseries, manifest = store.load_day(day)
         return {"intervals": intervals, "timeseries": timeseries, "manifest": manifest, "summary": manifest.get("summary", {}), "day_dir": store.day_dir(day)}
+
+
+    def interaction_pipeline(self, **recipe_overrides: Any) -> Any:
+        """``InteractionEventsPipeline`` wired to the media catalog and ``process_defaults['interaction_recipe']``."""
+        from phoofflineeeganalysis.interaction_events.pipeline import InteractionEventsPipeline
+        from phoofflineeeganalysis.interaction_events.recipe import recipe_from_process_defaults
+
+        return InteractionEventsPipeline(recipe=recipe_from_process_defaults(self.paths.process_defaults, **recipe_overrides), catalog=self.media_catalog)
+
+
+    def compute_interaction_logs(self, records_or_paths: Sequence[Union[Dict[str, Any], str, Path]], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Run interaction detectors for the selected JSONL logs (grouped by local day)."""
+        wanted: List[str] = []
+        for item in records_or_paths:
+            raw = (item.get("video_path") or item.get("path")) if isinstance(item, dict) else item
+            if raw:
+                wanted.append(str(Path(str(raw))))
+        ## END for item in records_or_paths...
+
+        if not wanted:
+            raise ValueError("No interaction logs selected")
+        return self.interaction_pipeline(**recipe_overrides).run_paths(wanted, progress=progress, cancel_event=cancel_event, force=force)
+
+
+    def compute_interaction_days(self, days: Sequence[Any], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Run interaction detectors for whole local days of cataloged JSONL logs."""
+        return self.interaction_pipeline(**recipe_overrides).run_days(list(days), progress=progress, cancel_event=cancel_event, force=force)
+
+
+    def interaction_status(self, source_paths: Optional[Sequence[Union[str, Path]]] = None) -> Dict[str, Dict[str, Any]]:
+        """``{resolved_jsonl_path: {status, n_events, computed_at, error, ...}}`` from ``interaction_results``."""
+        if not (self.paths.media_catalog_path.exists() or self._media_catalog is not None):
+            return {}
+        try:
+            df = self.media_catalog.load_interaction_results_df(source_paths)
+        except Exception:
+            return {}
+        if df is None or df.empty:
+            return {}
+        return {str(r["source_path"]): {k: (None if (isinstance(v, float) and pd.isna(v)) else v) for k, v in r.items()} for r in df.to_dict(orient="records")}
+
+
+    def load_interaction_day(self, day: Any) -> Dict[str, Any]:
+        """Stored interaction detections for a local day."""
+        from phoofflineeeganalysis.interaction_events.recipe import recipe_from_process_defaults
+        from phoofflineeeganalysis.interaction_events.store import InteractionStore
+
+        store = InteractionStore(recipe_from_process_defaults(self.paths.process_defaults).get("output_root"))
+        intervals, timeseries, events, manifest = store.load_day(day)
+        return {"intervals": intervals, "timeseries": timeseries, "events": events, "manifest": manifest, "summary": manifest, "day_dir": store.day_dir(day)}
 
 
     def open_sessions_in_timeline(self, records_or_paths: Sequence[Union[Dict[str, Any], str, Path]], *, mode: str = "append", **kwargs: Any) -> str:

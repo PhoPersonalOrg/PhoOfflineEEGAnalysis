@@ -97,6 +97,7 @@ dependencies = [
 phoofflineeeganalysis = "phoofflineeeganalysis:main"
 pho-video-catalog = "phoofflineeeganalysis.video_catalog_cli:main"
 pho-behavior-video = "phoofflineeeganalysis.behavior_video_cli:main"
+pho-interaction-events = "phoofflineeeganalysis.interaction_events_cli:main"
 
 [project.optional-dependencies]
 behavior-video = [

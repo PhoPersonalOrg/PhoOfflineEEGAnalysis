@@ -10,6 +10,7 @@ MEDIA_CATEGORIES: List[str] = [
     "ScreenRecordings",
     "Screenshots",
     "AudioRecordings",
+    "InteractionEvents",
 ]
 
 ALL_MODALITY_KEYS: List[str] = ["EEG"] + list(MEDIA_CATEGORIES)
@@ -17,11 +18,13 @@ ALL_MODALITY_KEYS: List[str] = ["EEG"] + list(MEDIA_CATEGORIES)
 VIDEO_CATEGORIES: Set[str] = {"EyeRecordings", "WebcamRecordings", "ScreenRecordings"}
 SCREENSHOT_CATEGORIES: Set[str] = {"Screenshots"}
 AUDIO_CATEGORIES: Set[str] = {"AudioRecordings"}
+EVENTS_CATEGORIES: Set[str] = {"InteractionEvents"}
 
 VIDEO_EXTENSIONS: List[str] = [".mp4", ".avi", ".mov", ".mkv", ".wmv"]
 SCREENSHOT_EXTENSIONS: List[str] = [".png", ".jpg", ".jpeg", ".webp", ".bmp"]
 AUDIO_EXTENSIONS: List[str] = [".m4a", ".wav", ".mp3", ".aac", ".flac", ".ogg"]
-ALL_MEDIA_EXTENSIONS: List[str] = list(VIDEO_EXTENSIONS) + list(SCREENSHOT_EXTENSIONS) + list(AUDIO_EXTENSIONS)
+EVENTS_EXTENSIONS: List[str] = [".jsonl"]
+ALL_MEDIA_EXTENSIONS: List[str] = list(VIDEO_EXTENSIONS) + list(SCREENSHOT_EXTENSIONS) + list(AUDIO_EXTENSIONS) + list(EVENTS_EXTENSIONS)
 
 CATEGORY_TO_MEDIA_KIND: Dict[str, str] = {
     "EyeRecordings": "video",
@@ -29,6 +32,7 @@ CATEGORY_TO_MEDIA_KIND: Dict[str, str] = {
     "ScreenRecordings": "video",
     "Screenshots": "screenshot",
     "AudioRecordings": "audio",
+    "InteractionEvents": "events",
 }
 
 MODALITY_DISPLAY_LABELS: Dict[str, str] = {
@@ -38,6 +42,7 @@ MODALITY_DISPLAY_LABELS: Dict[str, str] = {
     "ScreenRecordings": "Screen Video",
     "Screenshots": "Screenshots",
     "AudioRecordings": "Audio Recordings",
+    "InteractionEvents": "Interaction Events",
 }
 
 SESSION_STATUS_HEX: Dict[str, str] = {
@@ -56,14 +61,15 @@ MODALITY_CATEGORY_HEX: Dict[str, str] = {
     "ScreenRecordings": "#FF6F00",
     "Screenshots": "#607D8B",
     "AudioRecordings": "#9E9D24",
+    "InteractionEvents": "#00AAFF",
     "default": "#78909C",
 }
 
-_CANONICAL_CHIP_ORDER: List[str] = ["EEG", "Motion", "CQ", "Markers"]
+_CANONICAL_CHIP_ORDER: List[str] = ["EEG", "Motion", "CQ", "Interaction", "Markers"]
 
 
 def media_kind_for_category(category: Optional[str], extension: Optional[str] = None) -> str:
-    """Return ``'video'``, ``'screenshot'``, or ``'audio'`` for *category* (with extension fallback)."""
+    """Return ``'video'``, ``'screenshot'``, ``'audio'``, or ``'events'`` for *category* (with extension fallback)."""
     cat = str(category or "").strip()
     if cat in CATEGORY_TO_MEDIA_KIND:
         return CATEGORY_TO_MEDIA_KIND[cat]
@@ -72,6 +78,8 @@ def media_kind_for_category(category: Optional[str], extension: Optional[str] = 
         return "screenshot"
     if "audio" in low or "voice" in low or "whisper" in low:
         return "audio"
+    if "interaction" in low:
+        return "events"
     if extension:
         ext = str(extension).lower()
         if not ext.startswith("."):
@@ -80,6 +88,8 @@ def media_kind_for_category(category: Optional[str], extension: Optional[str] = 
             return "screenshot"
         if ext in AUDIO_EXTENSIONS:
             return "audio"
+        if ext in EVENTS_EXTENSIONS:
+            return "events"
     return "video"
 
 
@@ -90,6 +100,8 @@ def extensions_for_category(category: Optional[str]) -> List[str]:
         return list(SCREENSHOT_EXTENSIONS)
     if kind == "audio":
         return list(AUDIO_EXTENSIONS)
+    if kind == "events":
+        return list(EVENTS_EXTENSIONS)
     return list(VIDEO_EXTENSIONS)
 
 
@@ -112,6 +124,8 @@ def expand_modality_filters(modality_filters: Optional[Iterable[str]]) -> Option
             expanded.update(SCREENSHOT_CATEGORIES)
         elif low in ("audio", "audiorecordings", "voice"):
             expanded.update(AUDIO_CATEGORIES)
+        elif low in ("interaction", "interactionevents", "events"):
+            expanded.update(EVENTS_CATEGORIES)
         elif low == "eyerecordings" or low == "eye":
             expanded.add("EyeRecordings")
         elif low == "webcamrecordings" or low == "webcam":
@@ -140,6 +154,8 @@ def stream_names_to_chips(stream_names: Iterable[str], stream_types: Optional[It
             found.add("CQ")
         elif "motion" in low or "gyro" in low or "imu" in low:
             found.add("Motion")
+        elif "interaction" in low:
+            found.add("Interaction")
         elif any(marker_tok in low for marker_tok in ("logger", "event", "marker", "seqdebug", "whisper", "annotation")):
             found.add("Markers")
         elif low == "epoc x":
@@ -160,7 +176,9 @@ def stream_names_to_chips(stream_names: Iterable[str], stream_types: Optional[It
                 found.add("CQ")
             elif t_low in ("motion", "acc", "gyro", "quat", "mag"):
                 found.add("Motion")
-            elif t_low in ("markers", "string", "events"):
+            elif t_low == "events":
+                found.add("Interaction")
+            elif t_low in ("markers", "string"):
                 found.add("Markers")
         ## END for stype in stream_types...
 
@@ -179,9 +197,11 @@ __all__ = [
     "VIDEO_CATEGORIES",
     "SCREENSHOT_CATEGORIES",
     "AUDIO_CATEGORIES",
+    "EVENTS_CATEGORIES",
     "VIDEO_EXTENSIONS",
     "SCREENSHOT_EXTENSIONS",
     "AUDIO_EXTENSIONS",
+    "EVENTS_EXTENSIONS",
     "ALL_MEDIA_EXTENSIONS",
     "CATEGORY_TO_MEDIA_KIND",
     "MODALITY_DISPLAY_LABELS",

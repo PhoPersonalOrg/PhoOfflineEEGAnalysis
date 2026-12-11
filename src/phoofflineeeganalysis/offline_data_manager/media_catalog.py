@@ -22,6 +22,7 @@ from phoofflineeeganalysis.offline_data_manager.media_modalities import (
     extensions_for_category,
     media_kind_for_category,
 )
+from phoofflineeeganalysis.interaction_events.parse import catalog_span_datetimes
 from phoofflineeeganalysis.offline_data_manager.video_ingest_helpers import (
     DEFAULT_MIN_AGE_S,
     DUP_DIR_NAME,
@@ -91,6 +92,26 @@ CREATE TABLE IF NOT EXISTS behavior_days (
     day TEXT PRIMARY KEY,
     status TEXT NOT NULL,
     n_videos INTEGER,
+    n_intervals INTEGER,
+    summary_json TEXT,
+    detectors_json TEXT,
+    day_dir TEXT,
+    computed_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS interaction_results (
+    source_path TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    n_events INTEGER,
+    computed_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS interaction_days (
+    day TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    n_logs INTEGER,
     n_intervals INTEGER,
     summary_json TEXT,
     detectors_json TEXT,
@@ -566,7 +587,7 @@ class MediaCatalog:
         upserted = 0
         skipped_incomplete = 0
         skipped_missing = 0
-        by_kind: Dict[str, int] = {"video": 0, "screenshot": 0, "audio": 0}
+        by_kind: Dict[str, int] = {"video": 0, "screenshot": 0, "audio": 0, "events": 0}
 
         for spec in specs:
             root = Path(spec.path)
@@ -656,6 +677,40 @@ class MediaCatalog:
 
                 continue
 
+            if kind == "events":
+                allowed_exts = video_extensions if video_extensions is not None else extensions_for_category(spec.category)
+                for path in _iter_non_video_files(root, recursive=spec.recursive, exclude_dirs=spec.exclude, allowed_exts=allowed_exts):
+                    found += 1
+                    try:
+                        st = path.stat()
+                    except OSError:
+                        skipped_incomplete += 1
+                        continue
+                    if st.st_size <= 0:
+                        skipped_incomplete += 1
+                        continue
+                    if skip_incomplete and not is_recording_complete(path, min_age_s=min_age_s):
+                        skipped_incomplete += 1
+                        continue
+                    start_dt, end_dt, duration_f = catalog_span_datetimes(path)
+                    self.upsert_video(
+                        video_path=path,
+                        category=spec.category,
+                        media_kind="events",
+                        source_root=root,
+                        start_datetime=start_dt,
+                        end_datetime=end_dt,
+                        duration_sec=duration_f,
+                        file_size=int(st.st_size),
+                        mtime=float(st.st_mtime),
+                        format_hint="interaction_jsonl",
+                    )
+                    upserted += 1
+                    by_kind["events"] += 1
+                ## END for path in _iter_non_video_files(...)...
+
+                continue
+
             allowed_exts = video_extensions if video_extensions is not None else extensions_for_category(spec.category)
             now_s = time.time()
             for path in _iter_non_video_files(root, recursive=spec.recursive, exclude_dirs=spec.exclude, allowed_exts=allowed_exts):
@@ -720,6 +775,7 @@ class MediaCatalog:
             "upserted_video": by_kind.get("video", 0),
             "upserted_screenshot": by_kind.get("screenshot", 0),
             "upserted_audio": by_kind.get("audio", 0),
+            "upserted_events": by_kind.get("events", 0),
         }
 
 
@@ -931,6 +987,55 @@ class MediaCatalog:
         with self._lock:
             with self._connect() as conn:
                 return pd.read_sql_query("SELECT * FROM behavior_days ORDER BY day DESC", conn)
+
+
+    def upsert_interaction_result(self, *, source_path: Union[str, Path], status: str, n_events: Optional[int] = None, error: Optional[str] = None) -> None:
+        """Record per-log interaction analysis status (``computed`` / ``failed``)."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO interaction_results (source_path, status, n_events, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(source_path) DO UPDATE SET
+                        status = excluded.status, n_events = excluded.n_events, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(Path(source_path).resolve()), status, n_events, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_interaction_results_df(self, source_paths: Optional[Sequence[Union[str, Path]]] = None) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                df = pd.read_sql_query("SELECT * FROM interaction_results", conn)
+        if source_paths is not None and not df.empty:
+            wanted = {str(Path(p).resolve()) for p in source_paths}
+            df = df.loc[df["source_path"].isin(wanted)].copy()
+        return df
+
+
+    def upsert_interaction_day(self, *, day: str, status: str, n_logs: Optional[int] = None, n_intervals: Optional[int] = None, summary_json: Optional[str] = None, detectors_json: Optional[str] = None, day_dir: Optional[Union[str, Path]] = None, error: Optional[str] = None) -> None:
+        """Record per-local-day interaction detection status."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO interaction_days (day, status, n_logs, n_intervals, summary_json, detectors_json, day_dir, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(day) DO UPDATE SET
+                        status = excluded.status, n_logs = excluded.n_logs, n_intervals = excluded.n_intervals, summary_json = excluded.summary_json,
+                        detectors_json = excluded.detectors_json, day_dir = excluded.day_dir, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(day), status, n_logs, n_intervals, summary_json, detectors_json, str(day_dir) if day_dir is not None else None, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_interaction_days_df(self) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                return pd.read_sql_query("SELECT * FROM interaction_days ORDER BY day DESC", conn)
 
 
     def recompute_duplicates(self, duration_tol_sec: float = DEFAULT_DURATION_TOL_SEC) -> Dict[str, int]:

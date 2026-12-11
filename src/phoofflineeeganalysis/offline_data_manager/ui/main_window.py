@@ -261,6 +261,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self.day_detail_panel.openSessionsInTimelineRequested.connect(self._on_open_sessions_in_timeline)
         self.day_detail_panel.openBatchLabRequested.connect(self._on_open_batch_lab)
         self.day_detail_panel.computeBehaviorRequested.connect(self._start_compute_behavior)
+        self.day_detail_panel.computeInteractionRequested.connect(self._start_compute_interaction)
         self.day_detail_panel.statusMessage.connect(self.statusBar().showMessage)
         self.job_log_panel.cancelRequested.connect(self.on_cancel_job)
         self._batch_lab_window = None
@@ -779,6 +780,41 @@ class PhoOfflineDataManagerWindow(QMainWindow):
                     summary = getattr(day_res, "summary", {}) or {}
                     self.log(f"  {day}: {getattr(day_res, 'status', '?')} labels={summary.get('label_counts', {})} present_frac={summary.get('present_frac')}")
                 ## END for day, day_res in (result.get("days") or {}).items()...
+
+            self.reload_catalogs()
+
+        self._run_job(job_label, _work, _done, cancelable=True)
+
+
+    def _start_compute_interaction(self, records: Sequence[Dict[str, Any]], force: bool = False) -> None:
+        """Run interaction-event detectors for selected JSONL logs on the background job slot."""
+        logs = [r for r in (records or []) if isinstance(r, dict) and (r.get("video_path") or r.get("path"))]
+        if not logs:
+            QMessageBox.warning(self, "Compute Interaction", "No interaction logs selected.")
+            return
+        if self._active_thread is not None:
+            QMessageBox.information(self, "Job In Progress", "Another background job is currently running. Wait for it to finish.")
+            return
+        n = len(logs)
+        job_label = f"Interaction {logs[0].get('filename') or 'log'}" if n == 1 else f"Interaction {n} logs"
+
+        def _work(progress: Callable[..., None]) -> Any:
+            from phoofflineeeganalysis.interaction_events.pipeline import InteractionCancelled
+
+            try:
+                return self.service.compute_interaction_logs(logs, progress=progress, cancel_event=self._cancel_event, force=bool(force))
+            except InteractionCancelled:
+                return None
+
+        def _done(result: Any) -> None:
+            if self._last_job_cancelled or result is None:
+                self.log(f"Interaction compute cancelled ({n} log(s)).")
+            else:
+                n_intervals = sum(len(getattr(day_res, "intervals", [])) for day_res in (result or {}).values())
+                self.log(f"Interaction compute finished: {n} log(s), {n_intervals} interval(s) across {len(result or {})} day(s).")
+                for day, day_res in (result or {}).items():
+                    self.log(f"  {day}: {getattr(day_res, 'status', '?')} events={getattr(day_res, 'n_events', 0)} intervals={len(getattr(day_res, 'intervals', []))}")
+                ## END for day, day_res in (result or {}).items()...
 
             self.reload_catalogs()
 

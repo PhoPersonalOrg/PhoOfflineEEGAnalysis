@@ -41,7 +41,7 @@ from phoofflineeeganalysis.offline_data_manager.session_catalog import SessionCa
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_WHISPER_REPO = REPO_ROOT.parent / "whisper-timestamped"
-ALL_STEPS = ["discover", "media", "transcribe", "transcripts-lsl", "transcripts-db", "backfill", "compute", "behavior", "screen", "run"]
+ALL_STEPS = ["discover", "media", "transcribe", "transcripts-lsl", "transcripts-db", "backfill", "compute", "behavior", "screen", "interaction", "run"]
 DEFAULT_ALL_STEPS = ["discover", "media", "transcripts-db", "backfill", "compute", "run"]
 MATCH_TOLERANCE_S = 120.0
 # Outputs the summary row + NPZ read. Already-complete sessions skip the graph and yield an empty result, so these are
@@ -345,6 +345,16 @@ def step_behavior(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, A
 	return {"n_days": len(days)}
 
 
+def step_interaction(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
+	start_local, end_local = resolve_window(args)
+	res = runner.service.compute_interaction_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
+	for day, r in (res or {}).items():
+		print(f"  {day}: status={r.status} logs={r.n_logs} intervals={len(r.intervals)}")
+	## END for day, r in (res or {}).items()...
+
+	return {"n_days": len(res or {})}
+
+
 def step_screen(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	from phoofflineeeganalysis.offline_data_manager.screen_recording_analysis import run_screen_analyses
 
@@ -389,6 +399,7 @@ STEP_FUNCS: Dict[str, Callable[[CohortRunner, argparse.Namespace], Dict[str, Any
 	"compute": step_compute,
 	"behavior": step_behavior,
 	"screen": step_screen,
+	"interaction": step_interaction,
 	"run": step_run,
 }
 

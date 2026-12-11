@@ -38,6 +38,9 @@
 		},
 		{
 			"path": "../PhoLogToLabStreamingLayer"
+		},
+		{
+			"path": "../pho-behavioral-mcp"
 		}
 	],
 	"settings": {

@@ -59,6 +59,7 @@ VIDEO_CATEGORY_COLORS = {
     "ScreenRecordings": QColor(255, 111, 0, 175),  # orange
     "Screenshots": QColor(96, 125, 139, 175),  # slate
     "AudioRecordings": QColor(158, 157, 36, 175),  # olive
+    "InteractionEvents": QColor(0, 170, 255, 175),  # interaction cyan
     "default": QColor(120, 144, 156, 165),  # slate
 }
 
@@ -381,6 +382,8 @@ class SessionCalendarPanel(QWidget):
                     badge = "[Screenshot]"
                 elif mkind == "audio" or category == "AudioRecordings":
                     badge = "[Audio]"
+                elif mkind == "events" or category == "InteractionEvents":
+                    badge = "[Interaction]"
                 else:
                     badge = f"[Video:{category}]"
                 text = f"{time_str}  {badge}  {fname}  ({dur_str})"
@@ -388,7 +391,7 @@ class SessionCalendarPanel(QWidget):
                 item.setData(
                     Qt.UserRole,
                     {
-                        "kind": mkind if mkind in ("screenshot", "audio") else "video",
+                        "kind": mkind if mkind in ("screenshot", "audio", "events") else "video",
                         "video_path": getattr(v_row, "video_path", None),
                         "category": category,
                         "recording_datetime": rec_dt,

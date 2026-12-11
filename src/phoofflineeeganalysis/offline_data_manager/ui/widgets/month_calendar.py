@@ -298,6 +298,7 @@ class MonthCalendarPanel(QFrame):
             ("Screen", DesignTokens.modality_hex("ScreenRecordings")),
             ("Screenshot", DesignTokens.modality_hex("Screenshots")),
             ("Audio", DesignTokens.modality_hex("AudioRecordings")),
+            ("Interaction", DesignTokens.modality_hex("InteractionEvents")),
         )
 
         eeg_lbl = QLabel("EEG:", bar)

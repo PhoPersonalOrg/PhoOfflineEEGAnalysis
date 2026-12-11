@@ -44,6 +44,16 @@ def _prefer_cached_from_status(status: Optional[str], prefer_cached_spectrograms
     return True
 
 
+def resolve_interaction_output_root() -> Optional[str]:
+    """Interaction-event results root forwarded to the timeline (None if no day outputs exist yet)."""
+    try:
+        from phoofflineeeganalysis.interaction_events.store import default_interaction_output_root
+        root = Path(os.environ.get("PHO_INTERACTION_OUTPUT_ROOT") or default_interaction_output_root())
+    except Exception:
+        return None
+    return str(root.resolve()) if (root / "days").is_dir() else None
+
+
 def resolve_behavior_output_root() -> Optional[str]:
     """Behavior-video results root forwarded to the timeline so it can add behavior tracks for loaded days (None if not computed yet)."""
     try:
@@ -245,7 +255,7 @@ def try_send_show_sessions(sessions: Sequence[Union[str, Path, Dict[str, Any]]],
 
     if not serialized:
         return False, False
-    payload = {"cmd": "show_sessions", "sessions": serialized, "mode": str(mode or "append").strip().lower(), "behavior_root": resolve_behavior_output_root()}
+    payload = {"cmd": "show_sessions", "sessions": serialized, "mode": str(mode or "append").strip().lower(), "behavior_root": resolve_behavior_output_root(), "interaction_root": resolve_interaction_output_root()}
     return _send_local_socket_payload(payload, server_name=server_name, timeout_ms=timeout_ms)
 
 
@@ -267,6 +277,7 @@ def try_send_show_session(xdf_path: Union[str, Path], start: Any = None, end: An
         "status": status,
         "mode": str(mode or "append").strip().lower(),
         "behavior_root": resolve_behavior_output_root(),
+        "interaction_root": resolve_interaction_output_root(),
     }
     return _send_local_socket_payload(payload, server_name=server_name, timeout_ms=timeout_ms)
 
@@ -327,6 +338,9 @@ def spawn_offline_timeline_sessions(sessions: Sequence[Union[str, Path, Dict[str
     behavior_root = resolve_behavior_output_root()
     if behavior_root:
         clean_env.setdefault("PHO_BEHAVIOR_OUTPUT_ROOT", behavior_root)
+    interaction_root = resolve_interaction_output_root()
+    if interaction_root:
+        clean_env.setdefault("PHO_INTERACTION_OUTPUT_ROOT", interaction_root)
     _LAST_SPAWN_MONOTONIC = time.monotonic()
     return subprocess.Popen(cmd, cwd=str(root), env=clean_env)
 
