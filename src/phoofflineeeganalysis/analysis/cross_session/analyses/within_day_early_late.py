@@ -25,6 +25,7 @@ class WithinDayEarlyLate(CrossSessionAnalysis):
     viz_version = "1"
     requires_session_goals = ()  # uses on-disk spectrogram NPZs via ArtifactAccessor
     requires_feature_sets = ()
+    requires_artifacts = ("spectrogram_npz",)
     default_params = {
         "timezone": DEFAULT_TIMEZONE,
         "days": 92,

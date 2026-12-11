@@ -369,6 +369,7 @@ class OfflineDataManagerService:
             session_catalog=self.session_catalog,
             use_session_catalog=True,
             retain_in_memory=False,
+            session_sink=merged.get("session_sink"),
             progress_callback=progress,
             cancel_event=cancel_event,
             computation_recipe=recipe,

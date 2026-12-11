@@ -70,6 +70,7 @@ class CrossSessionAnalysis:
     viz_version: str = "1"
     requires_session_goals: Tuple[str, ...] = ()
     requires_feature_sets: Tuple[str, ...] = (SESSION_SUMMARY_FEATURE_SET,)
+    requires_artifacts: Tuple[str, ...] = ()  # e.g. ("spectrogram_npz",): artifact identities feed the data fingerprint
     default_params: Dict[str, Any] = {}
 
     def select(self, catalog: "SessionCatalog", spec: CohortSpec, params: Mapping[str, Any]) -> List[Path]:

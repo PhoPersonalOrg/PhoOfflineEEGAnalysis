@@ -13,7 +13,7 @@ import pandas as pd
 from phopymnehelper.analysis.computations.protocol import SessionFingerprint
 
 from phoofflineeeganalysis.analysis.cross_session.artifact_accessor import ArtifactAccessor
-from phoofflineeeganalysis.analysis.cross_session.feature_store import SessionFeatureStore
+from phoofflineeeganalysis.analysis.cross_session.feature_store import SessionFeatureStore, is_filename_key, is_filename_key
 from phoofflineeeganalysis.analysis.cross_session.metrics import enrich_metrics_with_local_time
 from phoofflineeeganalysis.analysis.cross_session.protocol import DEFAULT_TIMEZONE, SESSION_SUMMARY_FEATURE_SET, CohortContext, CohortResult, CohortSpec, CrossSessionAnalysis, SessionRef
 from phoofflineeeganalysis.analysis.cross_session.registry import ensure_default_analyses, get_analysis
@@ -149,29 +149,36 @@ class CohortRunner:
         return refs
 
 
+    def summary_csvs(self) -> List[Path]:
+        summaries_dir = self.outputs_root / "session_summaries"
+        if not summaries_dir.is_dir():
+            return []
+        return sorted([p for p in summaries_dir.glob("*session_summaries.csv") if not p.name.endswith("_empty.csv") and not p.name.startswith("_")], key=lambda p: p.stat().st_mtime)
+
+
+    def backfill_summaries(self, *, feature_set_id: str = SESSION_SUMMARY_FEATURE_SET, only_changed: bool = True) -> int:
+        """Ingest new/changed ``session_summaries/*session_summaries.csv`` exports into the feature store."""
+        return self.feature_store.backfill_from_summary_csvs(self.summary_csvs(), feature_set_id=feature_set_id, only_changed=only_changed)
+
+
     def _load_metrics(self, paths: Sequence[Path], feature_sets: Sequence[str], *, timezone_name: str, preferred_keys: Optional[Mapping[str, str]] = None, start_local=None, end_local=None) -> pd.DataFrame:
-        # Prefer primary feature set; fall back to CSV glob backfill into store if empty.
         primary = feature_sets[0] if feature_sets else SESSION_SUMMARY_FEATURE_SET
-        path_filter = list(paths) if paths else None
-        df = self.feature_store.load_frame(feature_set_id=primary, xdf_paths=path_filter, preferred_cache_keys=preferred_keys)
-        if df.empty:
-            summaries_dir = self.outputs_root / "session_summaries"
-            if summaries_dir.is_dir():
-                csvs = sorted([p for p in summaries_dir.glob("*session_summaries.csv") if not p.name.endswith("_empty.csv") and not p.name.startswith("_")], key=lambda p: p.stat().st_mtime)
-                if csvs:
-                    self.feature_store.backfill_from_summary_csvs(csvs, feature_set_id=primary)
-                    df = self.feature_store.load_frame(feature_set_id=primary, xdf_paths=None, preferred_cache_keys=preferred_keys)
+        self.backfill_summaries(feature_set_id=primary)
+        df = self.feature_store.load_frame(feature_set_id=primary, xdf_paths=None, preferred_cache_keys=preferred_keys)
         if df.empty:
             return df
-        # Filter to requested paths when possible (filename match helps CSV backfill keys)
+        # Path-keyed rows must match the cohort path; filename-keyed rows (CSV backfill) can only match by filename.
         if paths:
             path_names = {p.name for p in paths}
             resolved = {str(p.resolve()) for p in paths}
-            mask = pd.Series([True] * len(df), index=df.index)
-            if "xdf_filename" in df.columns:
-                path_col = df["xdf_path"].astype(str) if "xdf_path" in df.columns else pd.Series([""] * len(df), index=df.index)
-                mask = df["xdf_filename"].isin(path_names) | path_col.map(lambda s: s in resolved if s else False)
-                df = df.loc[mask].copy()
+            store_paths = df["_xdf_path"].astype(str)
+            names = df["xdf_filename"].astype(str) if "xdf_filename" in df.columns else store_paths.map(lambda s: Path(s).name)
+            by_filename = store_paths.map(is_filename_key)
+            df = df.loc[(by_filename & names.isin(path_names)) | (~by_filename & store_paths.isin(resolved))].copy()
+            # The same session can exist both path-keyed (new computes) and filename-keyed (CSV backfill); keep the path-keyed row.
+            if "xdf_filename" in df.columns and "meas_date" in df.columns and not df.empty:
+                df["_is_filename_key"] = df["_xdf_path"].map(is_filename_key)
+                df = df.sort_values("_is_filename_key", ascending=False, kind="stable").drop_duplicates(subset=["xdf_filename", "meas_date"], keep="last").drop(columns=["_is_filename_key"])
         try:
             df = enrich_metrics_with_local_time(df, timezone_name=timezone_name)
         except Exception:
@@ -209,6 +216,17 @@ class CohortRunner:
                 session_key_material.append(str(ref.xdf_path.resolve()))
         ## END for ref in refs...
 
+        # Actual inputs feed the fingerprint so newly computed sessions invalidate the cached cohort result.
+        metrics = pd.DataFrame()
+        if analysis_obj.requires_feature_sets:
+            metrics = self._load_metrics(paths, analysis_obj.requires_feature_sets, timezone_name=cohort_spec.timezone_name, preferred_keys=preferred, start_local=cohort_spec.start_local, end_local=cohort_spec.end_local)
+            if not metrics.empty:
+                session_key_material.extend(sorted(f"feat|{p}|{k}|{c}" for p, k, c in zip(metrics["_xdf_path"], metrics["_cache_key_hex"], metrics["_computed_at"])))
+        if "spectrogram_npz" in (analysis_obj.requires_artifacts or ()):
+            lo = cohort_spec.start_local.strftime("%Y-%m-%d") if cohort_spec.start_local is not None else ""
+            hi = cohort_spec.end_local.strftime("%Y-%m-%d") if cohort_spec.end_local is not None else "9999"
+            session_key_material.extend(sorted(f"npz|{r['npz_path']}|{r['npz_mtime']}" for r in self.artifacts.index_spectrograms(force=True) if lo <= r["local_date"] <= hi))
+
         data_fp = data_fingerprint(analysis_id=analysis_obj.id, version=analysis_obj.version, params=merged_params, session_cache_keys=session_key_material)
         stamp = datetime.now().strftime("%Y-%m-%d")
         out_dir = Path(output_dir) if output_dir is not None else self.outputs_root / analysis_obj.id / f"{stamp}_{analysis_obj.id}"
@@ -219,7 +237,6 @@ class CohortRunner:
         if cached is not None:
             result = cached
         else:
-            metrics = self._load_metrics(paths, analysis_obj.requires_feature_sets, timezone_name=cohort_spec.timezone_name, preferred_keys=preferred, start_local=cohort_spec.start_local, end_local=cohort_spec.end_local)
             ctx = CohortContext(sessions=refs, metrics=metrics, artifacts=self.artifacts, params=merged_params, output_dir=out_dir, spec=cohort_spec, catalog=self.catalog)
             result = analysis_obj.compute(ctx)
             self.result_cache.save_result(analysis_obj.id, data_fp, result, extra_meta={"n_sessions": len(refs), "timezone": cohort_spec.timezone_name})

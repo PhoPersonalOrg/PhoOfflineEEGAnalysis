@@ -26,7 +26,15 @@ CREATE TABLE IF NOT EXISTS session_feature_rows (
 );
 CREATE INDEX IF NOT EXISTS idx_sfr_path_set ON session_feature_rows(xdf_path, feature_set_id);
 CREATE INDEX IF NOT EXISTS idx_sfr_set ON session_feature_rows(feature_set_id);
+CREATE TABLE IF NOT EXISTS backfilled_csvs (
+    csv_path TEXT NOT NULL,
+    feature_set_id TEXT NOT NULL,
+    csv_mtime REAL NOT NULL,
+    PRIMARY KEY (csv_path, feature_set_id)
+);
 """
+
+FILENAME_KEY_PREFIX = "filename://"
 
 # Identifier / bookkeeping columns preserved when flattening summary rows.
 _IDENTITY_KEYS = (
@@ -60,7 +68,21 @@ def _utc_now_iso() -> str:
 
 
 def _norm_path(path: Union[str, Path]) -> str:
+    s = str(path)
+    if s.startswith(FILENAME_KEY_PREFIX):
+        return s
     return str(Path(path).resolve())
+
+
+def is_filename_key(path: Any) -> bool:
+    return str(path).startswith(FILENAME_KEY_PREFIX)
+
+
+def session_dedup_key(xdf_path: Any, meas_date: Any) -> str:
+    """Filename-only keys (CSV backfill) are not unique (e.g. every FlutterEpocEEG file is ``recording.xdf``), so disambiguate them by meas_date."""
+    if is_filename_key(xdf_path):
+        return f"{xdf_path}|{'' if meas_date is None or (isinstance(meas_date, float) and pd.isna(meas_date)) else meas_date}"
+    return str(xdf_path)
 
 
 class SessionFeatureStore:
@@ -83,6 +105,12 @@ class SessionFeatureStore:
         with self._lock:
             with self._connect() as conn:
                 conn.executescript(_CREATE_SQL)
+                # Repair rows whose synthetic filename:// key was resolved against the cwd by older versions.
+                bad = conn.execute("SELECT rowid, xdf_path FROM session_feature_rows WHERE xdf_path LIKE ? AND xdf_path NOT LIKE ?", ("%filename:%", f"{FILENAME_KEY_PREFIX}%")).fetchall()
+                for rowid, bad_path in bad:
+                    fixed = FILENAME_KEY_PREFIX + Path(str(bad_path)).name
+                    conn.execute("UPDATE OR REPLACE session_feature_rows SET xdf_path = ? WHERE rowid = ?", (fixed, rowid))
+                ## END for rowid, bad_path in bad...
 
 
     def upsert_row(self, *, xdf_path: Union[str, Path], feature_set_id: str = SESSION_SUMMARY_FEATURE_SET, cache_key_hex: str, scalars: Mapping[str, Any], params_digest: Optional[str] = None, computed_at: Optional[str] = None) -> None:
@@ -110,7 +138,7 @@ class SessionFeatureStore:
         path = xdf_path or row.get("xdf_path")
         if path is None and row.get("xdf_filename"):
             # CSV backfill often only has filename; store under a synthetic key.
-            path = f"filename://{row.get('xdf_filename')}"
+            path = f"{FILENAME_KEY_PREFIX}{row.get('xdf_filename')}"
         if path is None:
             raise ValueError("upsert_summary_row requires xdf_path or xdf_filename")
         key = cache_key_hex or str(row.get("cache_key_hex") or row.get("_cache_key_hex") or f"summary:{row.get('xdf_filename') or path}:{row.get('meas_date') or ''}")
@@ -123,7 +151,7 @@ class SessionFeatureStore:
                 if xdf_paths is None:
                     df = pd.read_sql_query("SELECT * FROM session_feature_rows WHERE feature_set_id = ? ORDER BY xdf_path, computed_at", conn, params=(str(feature_set_id),))
                 else:
-                    norms = [_norm_path(p) if not str(p).startswith("filename://") else str(p) for p in xdf_paths]
+                    norms = [_norm_path(p) for p in xdf_paths]
                     if not norms:
                         return pd.DataFrame(columns=["xdf_path", "feature_set_id", "cache_key_hex", "params_digest", "computed_at", "scalars_json"])
                     placeholders = ",".join("?" for _ in norms)
@@ -163,6 +191,8 @@ class SessionFeatureStore:
         df = pd.DataFrame.from_records(records)
         if df.empty:
             return df
+        meas_col = df["meas_date"] if "meas_date" in df.columns else pd.Series([None] * len(df), index=df.index)
+        df["_session_key"] = [session_dedup_key(p, m) for p, m in zip(df["_xdf_path"], meas_col)]
 
         if preferred_cache_keys:
             preferred_rows: List[pd.Series] = []
@@ -183,7 +213,7 @@ class SessionFeatureStore:
                 preferred_df = pd.DataFrame(columns=df.columns)
             rest = df.loc[leftover_idx] if leftover_idx else pd.DataFrame(columns=df.columns)
             if not rest.empty:
-                rest = rest.sort_values("_computed_at", kind="stable").drop_duplicates("_xdf_path", keep=keep)
+                rest = rest.sort_values("_computed_at", kind="stable").drop_duplicates("_session_key", keep=keep)
             if preferred_df.empty:
                 return rest.reset_index(drop=True)
             if rest.empty:
@@ -193,38 +223,56 @@ class SessionFeatureStore:
             rest = rest.loc[~rest["_xdf_path"].isin(have)]
             return pd.concat([preferred_df, rest], ignore_index=True)
 
-        return df.sort_values("_computed_at", kind="stable").drop_duplicates("_xdf_path", keep=keep).reset_index(drop=True)
+        return df.sort_values("_computed_at", kind="stable").drop_duplicates("_session_key", keep=keep).reset_index(drop=True)
 
 
-    def backfill_from_summary_csvs(self, csv_paths: Sequence[Union[str, Path]], *, feature_set_id: str = SESSION_SUMMARY_FEATURE_SET) -> int:
-        """Ingest existing *session_summaries.csv exports. Newest CSV wins per xdf_filename. Returns rows written."""
+    def backfill_from_summary_csvs(self, csv_paths: Sequence[Union[str, Path]], *, feature_set_id: str = SESSION_SUMMARY_FEATURE_SET, only_changed: bool = True) -> int:
+        """Ingest existing *session_summaries.csv exports. Newest CSV wins per (xdf_filename, meas_date). With *only_changed*, CSVs already ingested at the same mtime are skipped. Returns rows written."""
+        with self._lock:
+            with self._connect() as conn:
+                seen = {str(r[0]): float(r[1]) for r in conn.execute("SELECT csv_path, csv_mtime FROM backfilled_csvs WHERE feature_set_id = ?", (str(feature_set_id),)).fetchall()}
         frames: List[pd.DataFrame] = []
+        ingested: List[tuple] = []
         for csv_path in csv_paths:
             p = Path(csv_path)
             if not p.is_file():
                 continue
-            df = pd.read_csv(p)
-            df["_source_mtime"] = p.stat().st_mtime
+            mtime = p.stat().st_mtime
+            if only_changed and seen.get(str(p.resolve())) == mtime:
+                continue
+            ingested.append((str(p.resolve()), mtime))
+            try:
+                df = pd.read_csv(p)
+            except pd.errors.EmptyDataError:
+                continue
+            df["_source_mtime"] = mtime
             df["_source_csv"] = str(p)
             frames.append(df)
         ## END for csv_path in csv_paths...
 
-        if not frames:
-            return 0
-        all_df = pd.concat(frames, ignore_index=True)
-        if "xdf_filename" in all_df.columns:
-            all_df = all_df.sort_values("_source_mtime", kind="stable").drop_duplicates(subset=["xdf_filename"], keep="last")
         n = 0
-        for _, row in all_df.iterrows():
-            self.upsert_summary_row(row.to_dict(), feature_set_id=feature_set_id)
-            n += 1
-        ## END for _, row in all_df.iterrows()...
+        if frames:
+            all_df = pd.concat(frames, ignore_index=True)
+            if "xdf_filename" in all_df.columns:
+                subset = ["xdf_filename", "meas_date"] if "meas_date" in all_df.columns else ["xdf_filename"]
+                all_df = all_df.sort_values("_source_mtime", kind="stable").drop_duplicates(subset=subset, keep="last")
+            for _, row in all_df.iterrows():
+                self.upsert_summary_row(row.to_dict(), feature_set_id=feature_set_id)
+                n += 1
+            ## END for _, row in all_df.iterrows()...
 
+        if ingested:
+            with self._lock:
+                with self._connect() as conn:
+                    conn.executemany("INSERT OR REPLACE INTO backfilled_csvs (csv_path, feature_set_id, csv_mtime) VALUES (?, ?, ?)", [(p, str(feature_set_id), m) for p, m in ingested])
         return n
 
 
 __all__ = [
     "SESSION_SUMMARY_FEATURE_SET",
+    "FILENAME_KEY_PREFIX",
+    "is_filename_key",
+    "session_dedup_key",
     "default_feature_store_path",
     "SessionFeatureStore",
 ]

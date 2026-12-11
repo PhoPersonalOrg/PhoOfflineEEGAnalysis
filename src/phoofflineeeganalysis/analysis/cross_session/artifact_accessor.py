@@ -66,26 +66,54 @@ class ArtifactAccessor:
         return self._npz_index
 
 
-    def resolve_spectrogram_npz(self, session: Union[SessionRef, Path, str, Mapping[str, Any]]) -> Optional[Path]:
-        """Best-effort match of a session to a spectrogram NPZ via timestamp stamp in the filename."""
+    def resolve_spectrogram_npz(self, session: Union[SessionRef, Path, str, Mapping[str, Any]], *, tolerance_s: float = 120.0) -> Optional[Path]:
+        """Match a session to a spectrogram NPZ: exact filename stamp first, then nearest NPZ meas time within *tolerance_s* of the filename stamp / catalog recording datetime."""
         name = None
+        rec_raw: Any = None
         if isinstance(session, SessionRef):
             name = session.xdf_filename
+            rec_raw = session.recording_datetime_utc
         elif isinstance(session, Mapping):
             name = session.get("xdf_filename") or Path(str(session.get("xdf_path") or session.get("path") or "")).name
+            rec_raw = session.get("recording_datetime_utc") or session.get("recording_datetime")
         else:
             name = Path(session).name
-        if not name:
-            return None
-        m = XDF_TS_RE.search(str(name))
-        if not m:
-            return None
-        stamp = f"{m.group(1)}T{m.group(2)}-{m.group(3)}-{m.group(4)}"
-        for row in self.index_spectrograms():
-            if row["stamp"] == stamp:
-                return Path(row["npz_path"])
-        ## END for row in self.index_spectrograms()...
+        index = self.index_spectrograms()
+        candidates: List[datetime] = []
+        m = XDF_TS_RE.search(str(name)) if name else None
+        if m:
+            stamp = f"{m.group(1)}T{m.group(2)}-{m.group(3)}-{m.group(4)}"
+            for row in index:
+                if row["stamp"] == stamp:
+                    return Path(row["npz_path"])
+            ## END for row in index...
 
+            candidates.append(datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}:{m.group(3)}:{m.group(4)}").replace(tzinfo=timezone.utc))
+        rec_dt: Optional[datetime] = None
+        if isinstance(rec_raw, datetime):
+            rec_dt = rec_raw
+        elif rec_raw:
+            try:
+                rec_dt = datetime.fromisoformat(str(rec_raw))
+            except ValueError:
+                rec_dt = None
+        if rec_dt is not None:
+            rec_utc = rec_dt if rec_dt.tzinfo is not None else rec_dt.replace(tzinfo=timezone.utc)
+            candidates.append(rec_utc.astimezone(timezone.utc))
+            # Recorder folder/file datetimes are local wall-clock stored naive-as-UTC; also try the local reading.
+            candidates.append(rec_utc.replace(tzinfo=None).replace(tzinfo=ZoneInfo(self.timezone_name)).astimezone(timezone.utc))
+        if not candidates or not index:
+            return None
+        best_row = None
+        best_delta = None
+        for row in index:
+            delta = min(abs((row["meas_date_utc"] - c).total_seconds()) for c in candidates)
+            if best_delta is None or delta < best_delta:
+                best_row, best_delta = row, delta
+        ## END for row in index...
+
+        if best_row is not None and best_delta is not None and best_delta <= float(tolerance_s):
+            return Path(best_row["npz_path"])
         return None
 
 
