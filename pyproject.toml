@@ -127,6 +127,8 @@ override-dependencies = [
     "mplcursors>=0.6",
     "dash>=3.2.0",
     # dose-analysis-python pins ==5.15.2 (no macosx_arm64 wheel)
+    # Overrides replace every pyqt5-qt5 requirement, so each platform needs its own entry.
+    "pyqt5-qt5==5.15.2; sys_platform == 'win32'",
     "pyqt5-qt5>=5.15.11,<5.16; sys_platform == 'darwin'",
     # pysb (via dose-analysis-python) pins sympy<1.12, but torch>=2.7 (behavior-video extra) needs sympy>=1.13.3.
     "sympy>=1.13.3",

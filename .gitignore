@@ -44,3 +44,7 @@ output/session_catalog/sessions.sqlite
 output/behavior_video/
 .cursor/hooks/state/continual-learning.json
 .cursor/hooks/state/continual-learning-index.json
+
+# Change Clusters (local metadata — do not commit)
+.vscode/change-clusters/
+.change-clusters/
