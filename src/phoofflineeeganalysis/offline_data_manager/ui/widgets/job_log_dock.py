@@ -19,6 +19,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from phopylslhelper.datetime_helpers import format_time_of_day_12h
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
 
 
@@ -81,7 +82,7 @@ class JobLogPanel(QFrame):
 
 
     def append_log(self, message: str) -> None:
-        stamp = datetime.now().strftime("%H:%M:%S")
+        stamp = format_time_of_day_12h(datetime.now(), include_seconds=True)
         self.job_log.appendPlainText(f"[{stamp}] {message}")
 
 

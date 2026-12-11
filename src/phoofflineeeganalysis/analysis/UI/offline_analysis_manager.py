@@ -43,6 +43,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from phopylslhelper.datetime_helpers import format_time_of_day_12h
 from phoofflineeeganalysis.analysis.app_paths import AppPaths, default_repo_root
 from phoofflineeeganalysis.analysis.session_catalog import SessionCatalog, get_or_create_catalog
 from phoofflineeeganalysis.analysis.UI.CustomCalendarWidget import CalendarDatasource, SessionCalendarPanel
@@ -401,7 +402,7 @@ class OfflineAnalysisManagerWindow(QMainWindow):
         ]
 
     def log(self, message: str) -> None:
-        stamp = datetime.now().strftime("%H:%M:%S")
+        stamp = format_time_of_day_12h(datetime.now(), include_seconds=True)
         self.job_log.appendPlainText(f"[{stamp}] {message}")
 
     def _set_job_running(self, running: bool, label: str = "") -> None:

@@ -38,6 +38,7 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from phopylslhelper.datetime_helpers import format_time_of_day_12h
 
 dt_col_names = ["recording_datetime", "recording_day_date"]
 timestamp_column_names = ["created_at", "first_timestamp", "last_timestamp"]
@@ -339,7 +340,7 @@ class SessionCalendarPanel(QWidget):
             fname = getattr(a_row, "xdf_filename", None) or getattr(a_row, "name", "session")
             status = getattr(a_row, "status", "discovered")
             rec_dt = getattr(a_row, "recording_datetime", None)
-            time_str = rec_dt.strftime("%H:%M:%S") if isinstance(rec_dt, datetime) else "?"
+            time_str = format_time_of_day_12h(rec_dt) if isinstance(rec_dt, datetime) else "?"
             dur = getattr(a_row, "duration_sec", None)
             if dur is not None and pd.notna(dur):
                 dur_str = f"{float(dur) / 60.0:.1f} min"
@@ -368,7 +369,7 @@ class SessionCalendarPanel(QWidget):
                 category = getattr(v_row, "category", "Video")
                 mkind = str(getattr(v_row, "media_kind", "") or "").lower()
                 rec_dt = getattr(v_row, "recording_datetime", None)
-                time_str = rec_dt.strftime("%H:%M:%S") if isinstance(rec_dt, datetime) else "?"
+                time_str = format_time_of_day_12h(rec_dt) if isinstance(rec_dt, datetime) else "?"
                 dur = getattr(v_row, "duration_sec", None)
                 if dur is not None and pd.notna(dur):
                     dur_str = f"{float(dur) / 60.0:.1f} min"

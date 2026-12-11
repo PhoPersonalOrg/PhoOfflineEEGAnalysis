@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from phopylslhelper.datetime_helpers import format_time_of_day_12h
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
 from phoofflineeeganalysis.offline_data_manager.ui.sample_data import SAMPLE_ANCHOR_DAY, sample_day_records
 
@@ -124,7 +125,7 @@ class DayRecordRowWidget(QWidget):
         top_row.setSpacing(6)
 
         rec_dt = record.get("recording_datetime")
-        time_str = rec_dt.strftime("%H:%M:%S") if isinstance(rec_dt, datetime) else "--:--:--"
+        time_str = format_time_of_day_12h(rec_dt) if isinstance(rec_dt, datetime) else "--:--"
         time_lbl = QLabel(time_str, self)
         time_lbl.setFont(DesignTokens.mono_font(9, bold=True))
         top_row.addWidget(time_lbl)
