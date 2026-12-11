@@ -28,6 +28,8 @@ categories:
     exclude:
     - E:/Dropbox (Personal)/Screenshots/ScreenVideoCaptures
     - E:/Dropbox (Personal)/Screenshots/ShareX Screenshots
+  - path: C:/Users/pho/repos/EmotivEpoc/ACTIVE_DEV/continuous_video_recorder/desktop_recordings
+    recursive: false
   Screenshots:
   - path: E:/Dropbox (Personal)/Screenshots/ShareX Screenshots
     recursive: false

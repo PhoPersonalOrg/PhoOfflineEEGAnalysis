@@ -179,6 +179,31 @@ def enrich_from_timing_sidecar(path: Path, row: Dict[str, Any]) -> Dict[str, Any
     return out
 
 
+def localize_naive_filename_datetime(dt: Any, tz: Optional[Any] = None) -> Optional[datetime]:
+    """Return a tz-aware UTC datetime. Naive values (recorder filenames, sidecar-derived starts) are wall-clock time in *tz* (default: system local, DST-aware)."""
+    if dt is None:
+        return None
+    if isinstance(dt, str):
+        text = dt.strip()
+        if not text:
+            return None
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    elif not isinstance(dt, datetime):
+        try:
+            import pandas as pd
+            if pd.isna(dt):
+                return None
+            dt = pd.Timestamp(dt).to_pydatetime()
+        except (TypeError, ValueError):
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=tz) if tz is not None else dt.astimezone()
+    return dt.astimezone(timezone.utc)
+
+
 def parse_media_timestamp(path: Path, mtime: Optional[float] = None) -> Optional[datetime]:
     """Parse recording start datetime from filename when obvious, falling back to UTC mtime."""
     stem = path.stem
@@ -264,6 +289,7 @@ __all__ = [
     "exclusive_open_succeeds",
     "is_recording_complete",
     "enrich_from_timing_sidecar",
+    "localize_naive_filename_datetime",
     "parse_media_timestamp",
     "probe_wav_duration_sec",
     "probe_image_dimensions",

@@ -29,6 +29,7 @@ from phoofflineeeganalysis.offline_data_manager.video_ingest_helpers import (
     exclusive_open_succeeds,
     format_hint_for_path,
     is_recording_complete,
+    localize_naive_filename_datetime,
     parse_media_timestamp,
     probe_image_dimensions,
     probe_wav_duration_sec,
@@ -695,14 +696,22 @@ class MediaCatalog:
         }
 
 
-    def load_videos_df(self) -> pd.DataFrame:
+    def load_videos_df(self, parse_datetimes: bool = True, localize_naive: bool = False) -> pd.DataFrame:
+        """``parse_datetimes=False`` keeps the raw ISO strings (naive local for videos, offset-aware for screenshots).
+
+        By default naive (local wall-clock) values are labelled UTC, which the calendar's UTC-midnight day keys rely on. Pass
+        ``localize_naive=True`` for true absolute UTC instants (needed to align video with EEG/XDF times).
+        """
         with self._lock:
             with self._connect() as conn:
                 df = pd.read_sql_query("SELECT * FROM videos ORDER BY start_datetime DESC, video_path", conn)
         if not df.empty:
             for col in ("start_datetime", "end_datetime"):
-                if col in df.columns:
-                    df[col] = pd.to_datetime(df[col], errors="coerce")
+                if col in df.columns and parse_datetimes and localize_naive:
+                    df[col] = pd.to_datetime([localize_naive_filename_datetime(v) for v in df[col]], utc=True)
+                elif col in df.columns and parse_datetimes:
+                    # Rows mix naive and offset-aware ISO strings (with/without microseconds); a single inferred format NaTs the rest.
+                    df[col] = pd.to_datetime(df[col], errors="coerce", format="ISO8601", utc=True)
             ## END for col in ("start_datetime", "end_datetime")...
 
             if "media_kind" not in df.columns:
