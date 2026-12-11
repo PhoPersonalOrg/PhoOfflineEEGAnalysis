@@ -136,6 +136,8 @@ class SessionFeatureStore:
     def upsert_summary_row(self, row: Mapping[str, Any], *, xdf_path: Optional[Union[str, Path]] = None, cache_key_hex: Optional[str] = None, feature_set_id: str = SESSION_SUMMARY_FEATURE_SET, params_digest: Optional[str] = None) -> None:
         """Upsert from a session_summaries-style dict. Uses xdf_filename as fallback key material when cache_key missing."""
         path = xdf_path or row.get("xdf_path")
+        if path is not None and (isinstance(path, float) or str(path).strip() == ""):
+            path = None  # NaN/blank when CSVs with and without an xdf_path column are concatenated
         if path is None and row.get("xdf_filename"):
             # CSV backfill often only has filename; store under a synthetic key.
             path = f"{FILENAME_KEY_PREFIX}{row.get('xdf_filename')}"

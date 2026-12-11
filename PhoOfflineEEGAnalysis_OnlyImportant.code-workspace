@@ -67,6 +67,30 @@
 					"useVsCodeApi": true,
 					"command": "workbench.action.tasks.runTask",
 					"args": ["Discover Sessions"]
+				},
+				{
+					"name": "$(run-all) Batch Pipeline",
+					"tooltip": "run_batch_pipeline.py all --days 120 (discover, media, transcripts DB, backfill, compute missing, cross-session analyses)",
+					"color": "#BA68C8",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Batch Pipeline"]
+				},
+				{
+					"name": "$(checklist) Batch Status",
+					"tooltip": "run_batch_pipeline.py status --days 120 -v (per-day summary/NPZ coverage, sessions needing compute)",
+					"color": "#90A4AE",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Batch Status"]
+				},
+				{
+					"name": "$(database) Transcripts DB",
+					"tooltip": "run_batch_pipeline.py transcripts-db (export the portable transcript archive)",
+					"color": "#FF8A65",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Transcripts DB"]
 				}
 			]
 		}

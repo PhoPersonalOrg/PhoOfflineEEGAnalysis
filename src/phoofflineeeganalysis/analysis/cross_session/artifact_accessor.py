@@ -18,6 +18,28 @@ NPZ_TS_RE = re.compile(r"spectrograms_(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2}
 XDF_TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2})(\d{2})(\d{2})")
 
 
+def candidate_recording_times_utc(xdf_filename: Optional[str], recording_datetime: Any, *, timezone_name: str = DEFAULT_TIMEZONE) -> List[datetime]:
+    """Plausible true-UTC start times for a session, from its filename stamp and catalog ``recording_datetime``."""
+    candidates: List[datetime] = []
+    m = XDF_TS_RE.search(str(xdf_filename)) if xdf_filename else None
+    if m:
+        candidates.append(datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}:{m.group(3)}:{m.group(4)}").replace(tzinfo=timezone.utc))
+    rec_dt: Optional[datetime] = None
+    if isinstance(recording_datetime, datetime):
+        rec_dt = recording_datetime
+    elif recording_datetime is not None and str(recording_datetime) not in ("", "NaT", "nan", "None"):
+        try:
+            rec_dt = datetime.fromisoformat(str(recording_datetime))
+        except ValueError:
+            rec_dt = None
+    if rec_dt is not None:
+        rec_utc = rec_dt if rec_dt.tzinfo is not None else rec_dt.replace(tzinfo=timezone.utc)
+        candidates.append(rec_utc.astimezone(timezone.utc))
+        # Recorder folder/file datetimes are local wall-clock stored naive-as-UTC; also try the local reading.
+        candidates.append(rec_utc.replace(tzinfo=None).replace(tzinfo=ZoneInfo(timezone_name)).astimezone(timezone.utc))
+    return candidates
+
+
 class ArtifactAccessor:
     """Resolve and stream heavy session artifacts without loading the whole cohort."""
 
@@ -79,7 +101,6 @@ class ArtifactAccessor:
         else:
             name = Path(session).name
         index = self.index_spectrograms()
-        candidates: List[datetime] = []
         m = XDF_TS_RE.search(str(name)) if name else None
         if m:
             stamp = f"{m.group(1)}T{m.group(2)}-{m.group(3)}-{m.group(4)}"
@@ -88,20 +109,7 @@ class ArtifactAccessor:
                     return Path(row["npz_path"])
             ## END for row in index...
 
-            candidates.append(datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}:{m.group(3)}:{m.group(4)}").replace(tzinfo=timezone.utc))
-        rec_dt: Optional[datetime] = None
-        if isinstance(rec_raw, datetime):
-            rec_dt = rec_raw
-        elif rec_raw:
-            try:
-                rec_dt = datetime.fromisoformat(str(rec_raw))
-            except ValueError:
-                rec_dt = None
-        if rec_dt is not None:
-            rec_utc = rec_dt if rec_dt.tzinfo is not None else rec_dt.replace(tzinfo=timezone.utc)
-            candidates.append(rec_utc.astimezone(timezone.utc))
-            # Recorder folder/file datetimes are local wall-clock stored naive-as-UTC; also try the local reading.
-            candidates.append(rec_utc.replace(tzinfo=None).replace(tzinfo=ZoneInfo(self.timezone_name)).astimezone(timezone.utc))
+        candidates = candidate_recording_times_utc(name, rec_raw, timezone_name=self.timezone_name)
         if not candidates or not index:
             return None
         best_row = None
@@ -172,5 +180,6 @@ class ArtifactAccessor:
 __all__ = [
     "NPZ_TS_RE",
     "XDF_TS_RE",
+    "candidate_recording_times_utc",
     "ArtifactAccessor",
 ]

@@ -393,7 +393,11 @@ def _iter_non_video_files(root: Path, *, recursive: bool, exclude_dirs: Sequence
         except OSError:
             return
         for entry in entries:
-            if not entry.is_file():
+            try:
+                if not entry.is_file():
+                    continue
+            except OSError:
+                # e.g. WinError 1920 on Dropbox/OneDrive online-only placeholders
                 continue
             if _is_excluded_path(entry, exclude_norms):
                 continue

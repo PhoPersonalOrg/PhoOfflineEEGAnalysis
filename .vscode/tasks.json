@@ -54,6 +54,60 @@
 				"focus": true
 			},
 			"problemMatcher": []
+		},
+		{
+			"label": "Batch Pipeline",
+			"type": "process",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
+			"args": ["run_batch_pipeline.py", "all", "--days", "120"],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "Batch Status",
+			"type": "process",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
+			"args": ["run_batch_pipeline.py", "status", "--days", "120", "-v"],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "Transcripts DB",
+			"type": "process",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
+			"args": ["run_batch_pipeline.py", "transcripts-db"],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": []
 		}
 	]
 }
