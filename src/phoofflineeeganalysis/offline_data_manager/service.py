@@ -270,10 +270,15 @@ class OfflineDataManagerService:
             "should_load_preprocessed",
             "absolute_max_workers",
             "computation_recipe",
+            "behavior_recipe",
         }
         for key, val in options.items():
             if key == "computation_recipe" and isinstance(val, dict):
                 self.paths.process_defaults = merge_process_defaults_recipe(self.paths.process_defaults, val)
+            elif key == "behavior_recipe" and isinstance(val, dict):
+                from phoofflineeeganalysis.behavior_video.recipe import normalize_behavior_recipe
+
+                self.paths.process_defaults["behavior_recipe"] = normalize_behavior_recipe(self.paths.process_defaults.get("behavior_recipe"), **val)
             elif key in allowed_keys:
                 self.paths.process_defaults[key] = val
         ## END for key, val in options.items()...
@@ -549,6 +554,7 @@ class OfflineDataManagerService:
         if len(media_df) > 0 and "recording_day_date" in media_df.columns:
             m_days = pd.to_datetime(media_df["recording_day_date"], utc=True, errors="coerce")
             m_mask = m_days.map(_day_in_selection)
+            behavior_by_path = self.behavior_status()
             for row in media_df.loc[m_mask].itertuples():
                 rec_dt = getattr(row, "recording_datetime", None)
                 if isinstance(rec_dt, pd.Timestamp):
@@ -568,6 +574,7 @@ class OfflineDataManagerService:
                         "recording_datetime": rec_dt if isinstance(rec_dt, datetime) else None,
                         "source_root": _clean_optional_str(getattr(row, "source_root", None)),
                         "consolidated_path": _clean_optional_str(getattr(row, "consolidated_path", None)),
+                        "behavior_status": (behavior_by_path.get(str(Path(v_path).resolve())) or {}).get("status") if v_path else None,
                     }
                 )
             ## END for row in media_df.loc[m_mask].itertuples()...
@@ -585,6 +592,61 @@ class OfflineDataManagerService:
 
         records.sort(key=_sort_key)
         return records
+
+
+    def behavior_pipeline(self, **recipe_overrides: Any) -> Any:
+        """``BehaviorVideoPipeline`` wired to the media catalog and ``process_defaults['behavior_recipe']``."""
+        from phoofflineeeganalysis.behavior_video.pipeline import BehaviorVideoPipeline
+        from phoofflineeeganalysis.behavior_video.recipe import recipe_from_process_defaults
+
+        return BehaviorVideoPipeline(recipe=recipe_from_process_defaults(self.paths.process_defaults, **recipe_overrides), catalog=self.media_catalog)
+
+
+    def compute_behavior_videos(self, records_or_paths: Sequence[Union[Dict[str, Any], str, Path]], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, detectors_only: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Extract behavior features for the selected webcam videos, then re-run detection for each local day they touch."""
+        wanted: List[str] = []
+        for item in records_or_paths:
+            raw = (item.get("video_path") or item.get("path")) if isinstance(item, dict) else item
+            if raw:
+                wanted.append(str(Path(str(raw)).resolve()))
+        ## END for item in records_or_paths...
+
+        if not wanted:
+            raise ValueError("No videos selected for behavior compute")
+        pipe = self.behavior_pipeline(**recipe_overrides)
+        rows = pipe.catalog_video_rows()
+        if rows.empty:
+            raise ValueError("No cataloged behavior videos (check behavior_recipe['categories'])")
+        rows = rows.loc[rows["video_path"].map(lambda p: str(Path(str(p)).resolve())).isin(set(wanted))]
+        if rows.empty:
+            raise ValueError(f"Selected videos are not cataloged in categories {pipe.recipe['categories']}")
+        return pipe.run_videos(rows, force=force, detectors_only=detectors_only, progress=progress, cancel_event=cancel_event)
+
+
+    def compute_behavior_days(self, days: Sequence[Any], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, detectors_only: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Compute features (missing only, unless *force*) + detections for whole local days."""
+        return self.behavior_pipeline(**recipe_overrides).run_days(list(days), force=force, detectors_only=detectors_only, progress=progress, cancel_event=cancel_event)
+
+
+    def behavior_status(self, video_paths: Optional[Sequence[Union[str, Path]]] = None) -> Dict[str, Dict[str, Any]]:
+        """``{resolved_video_path: {status, n_frames, computed_at, error, ...}}`` from the ``behavior_results`` table."""
+        if not (self.paths.media_catalog_path.exists() or self._media_catalog is not None):
+            return {}
+        try:
+            df = self.media_catalog.load_behavior_results_df(video_paths)
+        except Exception:
+            return {}
+        return {str(r["video_path"]): {k: (None if (isinstance(v, float) and pd.isna(v)) else v) for k, v in r.items()} for r in df.to_dict(orient="records")}
+
+
+    def load_behavior_day(self, day: Any) -> Dict[str, Any]:
+        """Stored detections for a local day: ``intervals`` / ``timeseries`` DataFrames + ``manifest`` / ``summary``."""
+        from phoofflineeeganalysis.behavior_video.store import BehaviorStore
+        from phoofflineeeganalysis.behavior_video.recipe import recipe_from_process_defaults
+
+        store = BehaviorStore(recipe_from_process_defaults(self.paths.process_defaults).get("output_root"))
+        intervals, timeseries, manifest = store.load_day(day)
+        return {"intervals": intervals, "timeseries": timeseries, "manifest": manifest, "summary": manifest.get("summary", {}), "day_dir": store.day_dir(day)}
 
 
     def open_sessions_in_timeline(self, records_or_paths: Sequence[Union[Dict[str, Any], str, Path]], *, mode: str = "append", **kwargs: Any) -> str:

@@ -28,6 +28,12 @@ from PyQt5.QtWidgets import (
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
 from phoofflineeeganalysis.offline_data_manager.ui.sample_data import SAMPLE_ANCHOR_DAY, sample_day_records
 
+BEHAVIOR_VIDEO_CATEGORIES: Tuple[str, ...] = ("WebcamRecordings",)
+
+
+def is_behavior_video_record(rec: Optional[Dict[str, Any]]) -> bool:
+    return isinstance(rec, dict) and rec.get("kind") == "video" and str(rec.get("category") or "") in BEHAVIOR_VIDEO_CATEGORIES
+
 
 def _ensure_detail_utc_day(day_date: datetime) -> datetime:
     if day_date.tzinfo is None:
@@ -170,6 +176,9 @@ class DayRecordRowWidget(QWidget):
         coverage_label = record.get("coverage_label")
         if kind == "session" and coverage_label:
             chips.append(str(coverage_label))
+        behavior_chip = f"Behavior: {record.get('behavior_status') or 'pending'}" if is_behavior_video_record(record) else None
+        if behavior_chip:
+            chips.append(behavior_chip)
         if chips:
             chip_row = QHBoxLayout()
             chip_row.setContentsMargins(0, 1, 0, 0)
@@ -188,6 +197,9 @@ class DayRecordRowWidget(QWidget):
                 chip.setStyleSheet(DesignTokens.stream_chip_qss())
                 if coverage_label and str(chip_txt) == str(coverage_label):
                     chip.setToolTip(coverage_tip)
+                if behavior_chip and chip_txt == behavior_chip and record.get("behavior_status"):
+                    chip.setStyleSheet(DesignTokens.status_badge_qss(str(record.get("behavior_status"))))
+                    chip.setToolTip("Behavior features (presence / movement / drinking / medication candidates)")
                 chip_row.addWidget(chip)
             ## END for chip_txt in chips...
 
@@ -202,6 +214,7 @@ class DayDetailPanel(QFrame):
     openInTimelineRequested = pyqtSignal(object)  # Dict[str, Any] (legacy single-session signal)
     openSessionsInTimelineRequested = pyqtSignal(list, str)  # (records: List[Dict[str, Any]], mode: 'append' | 'replace')
     openBatchLabRequested = pyqtSignal(list)  # records: List[Dict[str, Any]]
+    computeBehaviorRequested = pyqtSignal(list, bool)  # (webcam video records, force recompute)
     statusMessage = pyqtSignal(str, int)
 
     _TABS: Tuple[Tuple[str, str], ...] = (
@@ -279,6 +292,12 @@ class DayDetailPanel(QFrame):
         self.btn_open_day_timeline.setToolTip("LMB: Add/merge all EEG sessions from the selected day(s) into pyPhoTimeline\nShift+LMB: Replace timeline with all EEG sessions from the selected day(s)\nAlt+LMB: Skip pyramid bundles (load raw XDF / MNE raws)")
         self.btn_open_day_timeline.clicked.connect(self._on_open_day_timeline_clicked)
         sec_row.addWidget(self.btn_open_day_timeline)
+
+        self.btn_compute_behavior = QPushButton("Behavior", self)
+        self.btn_compute_behavior.setEnabled(False)
+        self.btn_compute_behavior.setToolTip("LMB: Run behavior analyses for selected webcam video(s), or all webcam videos in the selected day(s) if none selected\nShift+LMB: Force recompute (ignore cached features)")
+        self.btn_compute_behavior.clicked.connect(self._on_compute_behavior_clicked)
+        sec_row.addWidget(self.btn_compute_behavior)
         root.addLayout(sec_row)
 
         cta_row = QHBoxLayout()
@@ -413,6 +432,27 @@ class DayDetailPanel(QFrame):
         return [r for r in self._all_records if r.get("kind") == "session"]
 
 
+    def day_behavior_video_records(self) -> List[Dict[str, Any]]:
+        return [r for r in self._all_records if is_behavior_video_record(r)]
+
+
+    def behavior_target_records(self) -> List[Dict[str, Any]]:
+        """Webcam videos for behavior compute: selected webcam rows, else all day webcam videos when nothing is selected."""
+        sel = [r for r in self.selected_records() if is_behavior_video_record(r)]
+        if sel:
+            return sel
+        if not self.selected_records():
+            return self.day_behavior_video_records()
+        return []
+
+
+    def _on_compute_behavior_clicked(self) -> None:
+        targets = self.behavior_target_records()
+        if not targets:
+            return
+        self.computeBehaviorRequested.emit(list(targets), bool(QApplication.keyboardModifiers() & Qt.ShiftModifier))
+
+
     def compute_target_eeg_records(self) -> List[Dict[str, Any]]:
         """EEG sessions for Compute: explicit multi/single selection, else all day EEG when nothing is selected."""
         sel_eeg = self.selected_eeg_records()
@@ -530,6 +570,10 @@ class DayDetailPanel(QFrame):
             self.btn_open_timeline.setEnabled(False)
             self.btn_open_timeline.setText("Open in Timeline")
 
+        behavior_targets = self.behavior_target_records()
+        self.btn_compute_behavior.setEnabled(len(behavior_targets) >= 1 and not self._job_running)
+        self.btn_compute_behavior.setText(f"Behavior ({len(behavior_targets)})" if len(behavior_targets) > 1 else "Behavior")
+
         batch_targets = compute_targets
         self.btn_open_batch_lab.setEnabled(len(batch_targets) >= 1)
         if len(batch_targets) > 1:
@@ -625,6 +669,8 @@ class DayDetailPanel(QFrame):
             act_open_day.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="append"))
             menu.addSeparator()
 
+        self._add_behavior_actions(menu, rec)
+
         act_reveal = menu.addAction("Reveal in Explorer")
         act_reveal.triggered.connect(lambda _checked=False: self._reveal_record(rec))
         act_copy = menu.addAction("Copy Path")
@@ -634,18 +680,46 @@ class DayDetailPanel(QFrame):
         return menu
 
 
+    def _add_behavior_actions(self, menu: QMenu, rec: Optional[Dict[str, Any]]) -> None:
+        """Behavior compute actions for webcam rows (selection) and for all webcam videos of the selected day(s)."""
+        sel_videos = [r for r in self.selected_records() if is_behavior_video_record(r)]
+        target = sel_videos if (rec is not None and rec in sel_videos) else ([rec] if is_behavior_video_record(rec) else [])
+        day_videos = self.day_behavior_video_records()
+        enabled = not self._job_running
+        added = False
+        if target:
+            n_lbl = f" {len(target)} Videos" if len(target) > 1 else ""
+            act = menu.addAction(f"Run Behavior Analysis{n_lbl}")
+            act.setEnabled(enabled)
+            act.triggered.connect(lambda _checked=False, recs=list(target): self.computeBehaviorRequested.emit(recs, False))
+            act_force = menu.addAction(f"Re-run Behavior Analysis{n_lbl} (force)")
+            act_force.setEnabled(enabled)
+            act_force.triggered.connect(lambda _checked=False, recs=list(target): self.computeBehaviorRequested.emit(recs, True))
+            added = True
+        if len(day_videos) > len(target):
+            sel_lbl = "Selection" if len(self._current_days) > 1 else "Day"
+            act_day = menu.addAction(f"Run Behavior Analysis for All {sel_lbl} Webcam Videos ({len(day_videos)})")
+            act_day.setEnabled(enabled)
+            act_day.triggered.connect(lambda _checked=False, recs=list(day_videos): self.computeBehaviorRequested.emit(recs, False))
+            added = True
+        if added:
+            menu.addSeparator()
+
+
     def _on_context_menu(self, pos: QPoint) -> None:
         item = self.records_list.itemAt(pos)
         if item is None:
             day_eeg = self.day_eeg_records()
-            if not day_eeg:
+            if not day_eeg and not self.day_behavior_video_records():
                 return
             menu = QMenu(self)
             sel_lbl = "Selection" if len(self._current_days) > 1 else "Day"
-            act_all = menu.addAction(f"Open All {sel_lbl} Sessions in Timeline ({len(day_eeg)})")
-            act_all.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="append"))
-            act_rep = menu.addAction(f"Replace Timeline with All {sel_lbl} Sessions ({len(day_eeg)})")
-            act_rep.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="replace"))
+            if day_eeg:
+                act_all = menu.addAction(f"Open All {sel_lbl} Sessions in Timeline ({len(day_eeg)})")
+                act_all.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="append"))
+                act_rep = menu.addAction(f"Replace Timeline with All {sel_lbl} Sessions ({len(day_eeg)})")
+                act_rep.triggered.connect(lambda _checked=False, recs=list(day_eeg): self._emit_open_sessions(recs, mode="replace"))
+            self._add_behavior_actions(menu, None)
             menu.exec_(self.records_list.mapToGlobal(pos))
             return
         if not item.isSelected():

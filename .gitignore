@@ -40,3 +40,5 @@ _tmp_batch_lab_repro*
 **/.venv
 output/video_catalog.sqlite
 output/session_catalog/sessions.sqlite
+
+output/behavior_video/

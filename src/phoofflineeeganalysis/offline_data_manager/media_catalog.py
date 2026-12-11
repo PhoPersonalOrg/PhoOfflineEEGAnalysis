@@ -75,6 +75,29 @@ CREATE TABLE IF NOT EXISTS duplicate_groups (
     canonical_path TEXT,
     member_count INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS behavior_results (
+    video_path TEXT PRIMARY KEY,
+    feature_key TEXT,
+    status TEXT NOT NULL,
+    extractors_json TEXT,
+    n_frames INTEGER,
+    feature_dir TEXT,
+    computed_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS behavior_days (
+    day TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    n_videos INTEGER,
+    n_intervals INTEGER,
+    summary_json TEXT,
+    detectors_json TEXT,
+    day_dir TEXT,
+    computed_at TEXT,
+    error TEXT
+);
 """
 
 
@@ -854,6 +877,56 @@ class MediaCatalog:
             return grouped
         counts = grouped.groupby("duplicate_group_id")["video_path"].transform("count")
         return grouped.loc[counts >= 2].sort_values(["duplicate_group_id", "is_canonical", "video_path"], ascending=[True, False, True])
+
+
+    def upsert_behavior_result(self, *, video_path: Union[str, Path], status: str, feature_key: Optional[str] = None, extractors_json: Optional[str] = None, n_frames: Optional[int] = None, feature_dir: Optional[Union[str, Path]] = None, error: Optional[str] = None) -> None:
+        """Record per-video behavior feature extraction status (``computed`` / ``partial`` / ``failed``)."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO behavior_results (video_path, feature_key, status, extractors_json, n_frames, feature_dir, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(video_path) DO UPDATE SET
+                        feature_key = excluded.feature_key, status = excluded.status, extractors_json = excluded.extractors_json,
+                        n_frames = excluded.n_frames, feature_dir = excluded.feature_dir, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(Path(video_path).resolve()), feature_key, status, extractors_json, n_frames, str(feature_dir) if feature_dir is not None else None, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_behavior_results_df(self, video_paths: Optional[Sequence[Union[str, Path]]] = None) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                df = pd.read_sql_query("SELECT * FROM behavior_results", conn)
+        if video_paths is not None and not df.empty:
+            wanted = {str(Path(p).resolve()) for p in video_paths}
+            df = df.loc[df["video_path"].isin(wanted)].copy()
+        return df
+
+
+    def upsert_behavior_day(self, *, day: str, status: str, n_videos: Optional[int] = None, n_intervals: Optional[int] = None, summary_json: Optional[str] = None, detectors_json: Optional[str] = None, day_dir: Optional[Union[str, Path]] = None, error: Optional[str] = None) -> None:
+        """Record per-local-day behavior detection status."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO behavior_days (day, status, n_videos, n_intervals, summary_json, detectors_json, day_dir, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(day) DO UPDATE SET
+                        status = excluded.status, n_videos = excluded.n_videos, n_intervals = excluded.n_intervals, summary_json = excluded.summary_json,
+                        detectors_json = excluded.detectors_json, day_dir = excluded.day_dir, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(day), status, n_videos, n_intervals, summary_json, detectors_json, str(day_dir) if day_dir is not None else None, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_behavior_days_df(self) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                return pd.read_sql_query("SELECT * FROM behavior_days ORDER BY day DESC", conn)
 
 
     def recompute_duplicates(self, duration_tol_sec: float = DEFAULT_DURATION_TOL_SEC) -> Dict[str, int]:

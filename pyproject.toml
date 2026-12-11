@@ -96,6 +96,15 @@ dependencies = [
 [project.scripts]
 phoofflineeeganalysis = "phoofflineeeganalysis:main"
 pho-video-catalog = "phoofflineeeganalysis.video_catalog_cli:main"
+pho-behavior-video = "phoofflineeeganalysis.behavior_video_cli:main"
+
+[project.optional-dependencies]
+behavior-video = [
+    "mediapipe>=0.10.21",
+    "torch>=2.7.0",
+    "torchvision>=0.22.0",
+    "ultralytics>=8.3.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -119,6 +128,8 @@ override-dependencies = [
     "dash>=3.2.0",
     # dose-analysis-python pins ==5.15.2 (no macosx_arm64 wheel)
     "pyqt5-qt5>=5.15.11,<5.16; sys_platform == 'darwin'",
+    # pysb (via dose-analysis-python) pins sympy<1.12, but torch>=2.7 (behavior-video extra) needs sympy>=1.13.3.
+    "sympy>=1.13.3",
 ]
 
 [tool.uv.sources]
@@ -130,6 +141,14 @@ phopymnehelper = { path = "../PhoPyMNEHelper", editable = true }
 py-pho-timeline = { path = "../pyPhoTimeline", editable = true }
 phopylslhelper = { path = "../PhoPyLSLhelper", editable = true }
 phoemotivepocsensor3d = { path = "../phoEmotivEpocSensor3D", editable = true }
+# CUDA wheels on Windows; macOS falls back to PyPI (no CUDA index wheels for darwin).
+torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32'" }]
+torchvision = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [tool.pyrefly]
 project-includes = [

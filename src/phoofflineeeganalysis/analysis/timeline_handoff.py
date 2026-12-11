@@ -44,6 +44,16 @@ def _prefer_cached_from_status(status: Optional[str], prefer_cached_spectrograms
     return True
 
 
+def resolve_behavior_output_root() -> Optional[str]:
+    """Behavior-video results root forwarded to the timeline so it can add behavior tracks for loaded days (None if not computed yet)."""
+    try:
+        from phoofflineeeganalysis.behavior_video.store import default_behavior_output_root
+        root = Path(os.environ.get("PHO_BEHAVIOR_OUTPUT_ROOT") or default_behavior_output_root())
+    except Exception:
+        return None
+    return str(root.resolve()) if (root / "days").is_dir() else None
+
+
 def resolve_pyphotimeline_root() -> Path:
     env = os.environ.get("PYPHOTIMELINE_ROOT")
     if env:
@@ -235,7 +245,7 @@ def try_send_show_sessions(sessions: Sequence[Union[str, Path, Dict[str, Any]]],
 
     if not serialized:
         return False, False
-    payload = {"cmd": "show_sessions", "sessions": serialized, "mode": str(mode or "append").strip().lower()}
+    payload = {"cmd": "show_sessions", "sessions": serialized, "mode": str(mode or "append").strip().lower(), "behavior_root": resolve_behavior_output_root()}
     return _send_local_socket_payload(payload, server_name=server_name, timeout_ms=timeout_ms)
 
 
@@ -256,6 +266,7 @@ def try_send_show_session(xdf_path: Union[str, Path], start: Any = None, end: An
         "prefer_cached_bundles": True if prefer_cached_bundles is None else bool(prefer_cached_bundles),
         "status": status,
         "mode": str(mode or "append").strip().lower(),
+        "behavior_root": resolve_behavior_output_root(),
     }
     return _send_local_socket_payload(payload, server_name=server_name, timeout_ms=timeout_ms)
 
@@ -313,6 +324,9 @@ def spawn_offline_timeline_sessions(sessions: Sequence[Union[str, Path, Dict[str
         cmd.append("--no-cached-bundles")
 
     clean_env = _build_clean_child_env(pyphotimeline_root=root, python_exe=python_exe)
+    behavior_root = resolve_behavior_output_root()
+    if behavior_root:
+        clean_env.setdefault("PHO_BEHAVIOR_OUTPUT_ROOT", behavior_root)
     _LAST_SPAWN_MONOTONIC = time.monotonic()
     return subprocess.Popen(cmd, cwd=str(root), env=clean_env)
 
