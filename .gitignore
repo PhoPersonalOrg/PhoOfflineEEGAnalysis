@@ -48,3 +48,5 @@ output/behavior_video/
 # Change Clusters (local metadata — do not commit)
 .vscode/change-clusters/
 .change-clusters/
+**/sessions.sqlite
+**/video_catalog.sqlite
