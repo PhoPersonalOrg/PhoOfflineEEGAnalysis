@@ -12,6 +12,9 @@
 		},
 		{
 			"path": "../pyPhoTimeline"
+		},
+		{
+			"path": "../Dose-Analysis-Python"
 		}
 	],
 	"settings": {
