@@ -30,3 +30,23 @@ rerun/dist/rerun-loader-xdf-file.exe
 .cursor/rules/derived-cursor-rules.mdc
 forecasting
 examples_jupyter/EXTERNAL
+.vscode/groupbookmarks
+**/exploded-call-hierarchy.ipynb
+.cursor/chats
+config/*.local.yaml
+config/**/*.local.yaml
+**/output/session_catalog/sessions.sqlite
+_tmp_batch_lab_repro*
+**/.venv
+output/video_catalog.sqlite
+output/session_catalog/sessions.sqlite
+
+output/behavior_video/
+.cursor/hooks/state/continual-learning.json
+.cursor/hooks/state/continual-learning-index.json
+
+# Change Clusters (local metadata — do not commit)
+.vscode/change-clusters/
+.change-clusters/
+**/sessions.sqlite
+**/video_catalog.sqlite

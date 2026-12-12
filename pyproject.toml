@@ -1,29 +1,30 @@
 [project]
 name = "phoofflineeeganalysis"
-version = "0.2.2"
+version = "0.3.4"
 description = "Add your description here"
 readme = "README.md"
 authors = [
     { name = "Pho Hale", email = "PhoHale@gmail.com" }
 ]
-requires-python = ">=3.10,<3.11"
+requires-python = ">=3.11,<3.12"
 dependencies = [
     "ipykernel>=6.30.1",
     "scipy>=1.13.1",
     "setuptools>=80.4.0",
     "wheel>=0.45.1",
-    "numpy>=1.20,<1.24", # "numpy~=1.20",
+    "numpy>=2.0.2",
     "qtpy>=2.4.3",
-    "pyqt5==5.15.11",
-    "pyqt5-qt5==5.15.2",
-    "pyqt5-sip==12.17.0",
+    # 5.15.9 lacks macosx_arm64 wheels (forces sdist build). 5.15.11+ ships them.
+    "pyqt5>=5.15.11,<5.16",
+    # 5.15.2 is the last PyQt5-Qt5 with win_amd64 wheels; arm64 macOS needs >=5.15.11.
+    "pyqt5-qt5==5.15.2; sys_platform == 'win32'",
+    "pyqt5-qt5>=5.15.11,<5.16; sys_platform == 'darwin'",
+    "pyqt5-sip>=12.13,<13",
     "pyqt5singleton>=0.1,<0.2",
     "matplotlib==3.8.4",
     "mplcursors>=0.6",
     "cython>=3.1.2",
     "scikit-learn>=1.6.1",
-    "nptyping>=2.5.0",
-    "pandas>=1.5.3,<3.0.0",
     "pyinstaller>=6.14.2",
     "autoreject>=0.4.3",
     "pylsl>=1.16.2",
@@ -42,7 +43,7 @@ dependencies = [
     "h5py>=3.14.0",
     "fooof>=1.1.1",
     "pycryptodome>=3.23.0",
-    "python-benedict>=0.28.3,<0.29",
+    "python-benedict>=0.28.3",
     "mnelab>=0.8.6",
     "h5netcdf>=1.6.4",
     "tables>=3.9.2",
@@ -60,6 +61,7 @@ dependencies = [
     "phantomjs>=1.4.1",
     "pillow>=11.3.0",
     "ipython>=8.18.1",
+    "qtconsole>=5.6.0",
     "nbconvert>=7.16.6",
     "nbformat>=5.10.4",
     "watchfiles>=1.1.0",
@@ -76,7 +78,7 @@ dependencies = [
     "trame>=3.12.0",
     "meshio>=5.3.5",
     "gmsh>=4.15.0",
-    "opencv-python>=4.8.0",
+    "opencv-python>=4.5.0",
     "phopymnehelper",
     "py-pho-timeline",
     "deffcode>=0.2.6",
@@ -84,24 +86,72 @@ dependencies = [
     "vidgear[asyncio]>=0.3.3",
     "imageio>=2.37.2",
     "pyarrow>=23.0.0",
+    "pyprep>=0.6.0",
+    "specparam>=2.0.0rc7",
+    "pandas>=2.2.0",
+    "pyyaml>=6.0",
+    "pyqtgraph>=0.13.0",
 ]
 
 [project.scripts]
 phoofflineeeganalysis = "phoofflineeeganalysis:main"
+pho-video-catalog = "phoofflineeeganalysis.video_catalog_cli:main"
+pho-behavior-video = "phoofflineeeganalysis.behavior_video_cli:main"
+pho-interaction-events = "phoofflineeeganalysis.interaction_events_cli:main"
+
+[project.optional-dependencies]
+behavior-video = [
+    "mediapipe>=0.10.21",
+    "torch>=2.7.0",
+    "torchvision>=0.22.0",
+    "ultralytics>=8.3.0",
+]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.uv]
+# pyphocorehelpers (transitive via py-pho-timeline) pins pandas 1.5.3, which does not support numpy 2.x ABI.
+# Force numpy 2 across path deps (phopymnehelper still declares numpy~=1.20).
+# dose-analysis-python pins mplcursors<0.6 / dash<3 while this project needs newer.
+# Lock only for known dev machines. Without this, uv also resolves hypothetical
+# platform splits (e.g. win32-arm64) that cannot satisfy path-dep requires-python.
+# Prefer native arm64 CPython 3.11 (not Rosetta x86_64) on Apple Silicon.
+environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+override-dependencies = [
+    "pandas>=2.2.0",
+    "numpy>=2.0.2",
+    "mplcursors>=0.6",
+    "dash>=3.2.0",
+    # dose-analysis-python pins ==5.15.2 (no macosx_arm64 wheel)
+    # Overrides replace every pyqt5-qt5 requirement, so each platform needs its own entry.
+    "pyqt5-qt5==5.15.2; sys_platform == 'win32'",
+    "pyqt5-qt5>=5.15.11,<5.16; sys_platform == 'darwin'",
+    # pysb (via dose-analysis-python) pins sympy<1.12, but torch>=2.7 (behavior-video extra) needs sympy>=1.13.3.
+    "sympy>=1.13.3",
+]
+
 [tool.uv.sources]
 # WARNING: Dev mne requires numpy>=1.26, which conflicts with pyphocorehelpers (numpy<1.24)
 # This will cause resolution failures on darwin, but may work on Windows
 # If you need to lock on Windows only, you may need to temporarily remove this source
 mne = { path = "../mne-python", editable = true }
-phopylslhelper = { path = "../PhoPyLSLhelper", editable = true }
 phopymnehelper = { path = "../PhoPyMNEHelper", editable = true }
 py-pho-timeline = { path = "../pyPhoTimeline", editable = true }
+phopylslhelper = { path = "../PhoPyLSLhelper", editable = true }
+phoemotivepocsensor3d = { path = "../phoEmotivEpocSensor3D", editable = true }
+# CUDA wheels on Windows; macOS falls back to PyPI (no CUDA index wheels for darwin).
+torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32'" }]
+torchvision = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [tool.pyrefly]
 project-includes = [

@@ -4,31 +4,43 @@
 			"path": "."
 		},
 		{
-			"path": "../PhoPyLSLhelper"
+			"path": "../pyPhoTimeline"
 		},
 		{
 			"path": "../PhoPyMNEHelper"
 		},
 		{
-			"path": "../pyPhoTimeline"
+			"path": "../PhoPyLSLhelper"
 		},
 		{
 			"path": "../mne-python"
 		},
 		{
-			"path": "../phoRerunTesting"
+			"path": "../pyPhoCoreHelpers"
 		},
 		{
-			"path": "../python_xdf_streamer"
+			"path": "../NeuroPy"
 		},
 		{
-			"path": "H:/TEMP/Spike3DEnv_ExploreUpgrade/Spike3DWorkEnv/NeuroPy"
+			"path": "../stream_viewer"
 		},
 		{
-			"path": "H:/TEMP/Spike3DEnv_ExploreUpgrade/Spike3DWorkEnv/pyPhoCoreHelpers"
+			"path": "../whisper-timestamped"
 		},
 		{
-			"path": "H:/TEMP/Spike3DEnv_ExploreUpgrade/Spike3DWorkEnv/pyPhoPlaceCellAnalysis"
+			"path": "../continuous_video_recorder"
+		},
+		{
+			"path": "../emotiv-rs-recorder"
+		},
+		{
+			"path": "../App-LabRecorder"
+		},
+		{
+			"path": "../PhoLogToLabStreamingLayer"
+		},
+		{
+			"path": "../pho-behavioral-mcp"
 		}
 	],
 	"settings": {
@@ -56,17 +68,66 @@
 		},
 		"git.ignoreLimitWarning": true,
 		"python.languageServer": "None",
-		"problems.visibility": false,
-		"python.analysis.logLevel": "Trace",
-		"files.readonlyInclude": {
-			"C:\\Users\\pho\\repos\\EmotivEpoc\\ACTIVE_DEV\\pyPhoPlaceCellAnalysis": true,
-			"H:\\TEMP\\Spike3DEnv_ExploreUpgrade\\Spike3DWorkEnv\\NeuroPy": true,
-			"H:\\TEMP\\Spike3DEnv_ExploreUpgrade\\Spike3DWorkEnv\\pyPhoCoreHelpers": true
-		},
+		"specstory.cloudSync.enabled": "never",
+		"actionButtons": {
+			"reloadButton": "↻",
+			"loadNpmCommands": false,
+			"defaultColor": "grey",
+			"commands": [
+				{
+					"name": "$(play) Analyze Run",
+					"tooltip": "Run main_analyze_run.py (discover/process XDFs + update session catalog)",
+					"color": "#7CFC00",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Analyze Run"]
+				},
+				{
+					"name": "$(window) Offline Manager",
+					"tooltip": "Open Offline Analysis Manager (calendar, discovery, video catalog, process)",
+					"color": "#4FC3F7",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Offline Manager"]
+				},
+				{
+					"name": "$(search) Discover Sessions",
+					"tooltip": "Lightweight XDF discovery into session catalog (no processing)",
+					"color": "#FFD54F",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Discover Sessions"]
+				},
+				{
+					"name": "$(run-all) Batch Pipeline",
+					"tooltip": "run_batch_pipeline.py all --days 120 (discover, media, transcripts DB, backfill, compute missing, cross-session analyses)",
+					"color": "#BA68C8",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Batch Pipeline"]
+				},
+				{
+					"name": "$(checklist) Batch Status",
+					"tooltip": "run_batch_pipeline.py status --days 120 -v (per-day summary/NPZ coverage, sessions needing compute)",
+					"color": "#90A4AE",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Batch Status"]
+				},
+				{
+					"name": "$(database) Transcripts DB",
+					"tooltip": "run_batch_pipeline.py transcripts-db (export the portable transcript archive)",
+					"color": "#FF8A65",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Transcripts DB"]
+				}
+			]
+		}
 	},
 	"extensions": {
 		"recommendations": [
-			"specstory.specstory-vscode"
+			"jkearins.action-buttons-ext"
 		]
 	}
 }
