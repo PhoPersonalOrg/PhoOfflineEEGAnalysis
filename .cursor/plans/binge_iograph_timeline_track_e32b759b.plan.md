@@ -4,13 +4,13 @@ overview: Implement real iograph_mouse_activity bout detection gated to routine 
 todos:
   - id: binge-classifier
     content: "PhoPyBehavioralHelper: iograph activity bouts + classify_binge_epochs + SpecificComputationBase + tests"
-    status: pending
+    status: completed
   - id: binge-track-ds
     content: "pyPhoTimeline: BingeEpochsTrackDatasource + ensure_binge_epochs_track helper"
-    status: pending
+    status: completed
   - id: binge-track-wire
     content: Add Track menu + timeline_builder day-load hook from IOGraph detailed_df
-    status: pending
+    status: completed
 isProject: false
 ---
 
