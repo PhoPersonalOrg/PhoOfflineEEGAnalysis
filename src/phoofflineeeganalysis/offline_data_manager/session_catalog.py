@@ -36,10 +36,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     params_json TEXT,
     computed_at TEXT,
     error TEXT,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    routine_id TEXT,
+    routine_name TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_day ON sessions(recording_day_date);
 CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
+CREATE INDEX IF NOT EXISTS idx_sessions_routine ON sessions(routine_id);
 
 CREATE TABLE IF NOT EXISTS session_computations (
     xdf_path TEXT NOT NULL,
@@ -219,7 +222,12 @@ class SessionCatalog:
                     conn.execute("ALTER TABLE sessions ADD COLUMN streams_json TEXT")
                 if "source_root" not in cols:
                     conn.execute("ALTER TABLE sessions ADD COLUMN source_root TEXT")
+                if "routine_id" not in cols:
+                    conn.execute("ALTER TABLE sessions ADD COLUMN routine_id TEXT")
+                if "routine_name" not in cols:
+                    conn.execute("ALTER TABLE sessions ADD COLUMN routine_name TEXT")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_source_root ON sessions(source_root)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_routine ON sessions(routine_id)")
                 conn.commit()
 
 
@@ -794,6 +802,44 @@ class SessionCatalog:
         return df
 
 
+    def refresh_routine_labels(self) -> int:
+        """Resolve ``routine_id`` / ``routine_name`` from PhoPyBehavioralHelper bindings for each session day.
+
+        Returns the number of session rows updated.
+        """
+        from phopybehavioralhelper.bootstrap import ensure_loaded
+        from phopybehavioralhelper.routines.resolve import active_routine
+
+        catalog = ensure_loaded()
+        df = self.load_sessions_dataframe()
+        if len(df) == 0:
+            return 0
+        n_updated = 0
+        with self._lock:
+            with self._connect() as conn:
+                for _, row in df.iterrows():
+                    day_dt = row.get("recording_day_date")
+                    if day_dt is None or (isinstance(day_dt, float) and pd.isna(day_dt)):
+                        continue
+                    if isinstance(day_dt, pd.Timestamp):
+                        day = day_dt.date()
+                    elif isinstance(day_dt, datetime):
+                        day = day_dt.date()
+                    else:
+                        continue
+                    routine = active_routine(catalog, day)
+                    rid = routine.id if routine is not None else None
+                    rname = routine.name if routine is not None else None
+                    cur = conn.execute("SELECT routine_id, routine_name FROM sessions WHERE xdf_path = ?", (str(row["xdf_path"]),)).fetchone()
+                    if cur is not None and cur["routine_id"] == rid and cur["routine_name"] == rname:
+                        continue
+                    conn.execute("UPDATE sessions SET routine_id = ?, routine_name = ?, updated_at = ? WHERE xdf_path = ?", (rid, rname, _utc_now_iso(), str(row["xdf_path"])))
+                    n_updated += 1
+                ## END for _, row in df.iterrows()...
+                conn.commit()
+        return n_updated
+
+
     def list_sessions_in_local_window(self, *, start_local=None, end_local=None, weekdays=None, timezone_name: str = "America/Los_Angeles", xdf_paths=None):
         """Return XDF paths in a local-date / weekday window (delegates to cross_session.selection)."""
         from phoofflineeeganalysis.analysis.cross_session.selection import list_sessions_in_local_window as _list
@@ -821,6 +867,8 @@ class SessionCatalog:
                     "fif_path",
                     "mat_path",
                     "error",
+                    "routine_id",
+                    "routine_name",
                 ]
             )
 

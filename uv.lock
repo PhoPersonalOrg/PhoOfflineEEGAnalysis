@@ -5990,6 +5990,7 @@ dependencies = [
     { name = "pandas", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "panel", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "phantomjs", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "phopybehavioralhelper", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "phopylslhelper", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "phopymnehelper", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "pillow", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
@@ -6098,6 +6099,7 @@ requires-dist = [
     { name = "pandas", specifier = ">=2.2.0" },
     { name = "panel", specifier = ">=1.4.5" },
     { name = "phantomjs", specifier = ">=1.4.1" },
+    { name = "phopybehavioralhelper", editable = "../PhoPyBehavioralHelper" },
     { name = "phopylslhelper", editable = "../PhoPyLSLhelper" },
     { name = "phopymnehelper", editable = "../PhoPyMNEHelper" },
     { name = "pillow", specifier = ">=11.3.0" },
@@ -6150,6 +6152,26 @@ trial = [
     { name = "opentimelineio", specifier = ">=0.18.1" },
     { name = "opentimelineio-plugins", specifier = ">=0.18.1" },
 ]
+
+[[package]]
+name = "phopybehavioralhelper"
+version = "0.1.0"
+source = { editable = "../PhoPyBehavioralHelper" }
+dependencies = [
+    { name = "pandas", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "phopymnehelper", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "pyyaml", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pandas", specifier = ">=1.5.3,<3" },
+    { name = "phopymnehelper", editable = "../PhoPyMNEHelper" },
+    { name = "pyyaml", specifier = ">=6.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "phopylslhelper"
@@ -6575,7 +6597,7 @@ wheels = [
 
 [[package]]
 name = "py-pho-timeline"
-version = "0.6.2"
+version = "0.6.3"
 source = { editable = "../pyPhoTimeline" }
 dependencies = [
     { name = "attrs", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
@@ -6590,6 +6612,7 @@ dependencies = [
     { name = "nuitka", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "opencv-python", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "phoemotivepocsensor3d", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "phopybehavioralhelper", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "phopylslhelper", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "phopymnehelper", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "plotly", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
@@ -6597,6 +6620,7 @@ dependencies = [
     { name = "pyedflib", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "pyinstaller", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "pylsl", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "pyopengl", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "pyphocorehelpers", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "pyqt5-tools", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'" },
     { name = "pyqt6", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
@@ -6628,6 +6652,7 @@ requires-dist = [
     { name = "nuitka", specifier = ">=4.1.3" },
     { name = "opencv-python", specifier = ">=4.5.0" },
     { name = "phoemotivepocsensor3d", editable = "../phoEmotivEpocSensor3D" },
+    { name = "phopybehavioralhelper", editable = "../PhoPyBehavioralHelper" },
     { name = "phopylslhelper", editable = "../PhoPyLSLhelper" },
     { name = "phopymnehelper", editable = "../PhoPyMNEHelper" },
     { name = "plotly", specifier = ">=5.18.0" },
@@ -6635,6 +6660,7 @@ requires-dist = [
     { name = "pyedflib", specifier = ">=0.1.42" },
     { name = "pyinstaller", specifier = ">=6.21.0" },
     { name = "pylsl", specifier = ">=1.16.2" },
+    { name = "pyopengl", specifier = ">=3.1.10" },
     { name = "pyphocorehelpers", editable = "../pyPhoCoreHelpers" },
     { name = "pyqt5-tools", marker = "sys_platform == 'win32'", specifier = ">=5.15.9.3.3" },
     { name = "pyqt6", specifier = ">=6.4.2" },
@@ -7187,10 +7213,10 @@ requires-dist = [
     { name = "mkdocstrings", extras = ["python"], specifier = ">=0.24,<0.25" },
     { name = "mkdocstrings-python", specifier = "~=1.9" },
     { name = "neuropy", editable = "../NeuroPy" },
-    { name = "numba", specifier = ">=0.57,<0.62" },
-    { name = "numpy", specifier = ">=1.23.2,<2" },
+    { name = "numba", specifier = ">=0.60,<0.69" },
+    { name = "numpy", specifier = ">=1.26,<3" },
     { name = "objsize", specifier = ">=0.6.1,<0.7" },
-    { name = "pandas", specifier = ">=1.5.3,<3.0.0" },
+    { name = "pandas", specifier = "==1.5.3" },
     { name = "umap-learn", specifier = ">=0.5.9.post2" },
 ]
 

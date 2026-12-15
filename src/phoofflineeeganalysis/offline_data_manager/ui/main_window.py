@@ -932,6 +932,10 @@ def launch_offline_data_manager(paths: Optional[AppPaths] = None, config_yaml: O
     # Pin Qt binding before any later pyqtgraph / Batch Lab import can pull PyQt6.
     import phoofflineeeganalysis.batch_lab._qt_env  # noqa: F401
 
+    from phopybehavioralhelper.bootstrap import ensure_loaded
+
+    ensure_loaded()
+
     app = QApplication.instance()
     created_app = False
     if app is None:

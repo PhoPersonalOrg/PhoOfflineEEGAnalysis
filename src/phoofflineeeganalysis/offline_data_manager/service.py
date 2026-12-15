@@ -88,6 +88,7 @@ class OfflineDataManagerService:
         """Reset cached catalog handles so subsequent queries re-read current paths."""
         self._session_catalog = None
         self._media_catalog = None
+        self.session_catalog.refresh_routine_labels()
 
 
     def stats(self) -> Dict[str, Any]:
@@ -421,6 +422,8 @@ class OfflineDataManagerService:
                     "fif_path",
                     "mat_path",
                     "error",
+                    "routine_id",
+                    "routine_name",
                 ]
             )
 

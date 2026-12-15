@@ -41,6 +41,9 @@
 		},
 		{
 			"path": "../pho-behavioral-mcp"
+		},
+		{
+			"path": "../PhoPyBehavioralHelper"
 		}
 	],
 	"settings": {

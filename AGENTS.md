@@ -10,6 +10,7 @@
 ## Learned Workspace Facts
 
 - PhoOfflineEEGAnalysis default branch is `main`; PhoPyMNEHelper, PhoPyLSLhelper and pyPhoTimeline use `master` (no `main`). Day-to-day work happens on `develop`.
+- Private behavioral routines / classification live in sibling `PhoPyBehavioralHelper` (`phopybehavioralhelper`), not in this public tree; pin via `[tool.uv.sources] phopybehavioralhelper = { path = "../PhoPyBehavioralHelper", editable = true }` (private GitHub: CommanderPho/PhoPyBehavioralHelper). Call `phopybehavioralhelper.bootstrap.ensure_loaded()` at PODM/MCP startup.
 - The Offline Analysis Manager ("PODM", `run_offline_analysis_manager.py`) replaced `run_session_calendar.py`; its code lives in `src/phoofflineeeganalysis/offline_data_manager/` (session_catalog, media_catalog, computation_recipe, calendar -> pyPhoTimeline IPC handoff).
 - The session catalog tracks per-computation provenance (which computations ran with which parameters), so newly added computations show up as needed for previously computed sessions.
 - Per-session batch compute runs through `main_analyze_run.py` (`process_XDFs_main`); multi-step orchestration is `run_batch_pipeline.py` (default `all`: discover, media, transcripts-db, backfill, compute, run; opt-in via `--also`: transcribe, transcripts-lsl, behavior, screen, interaction).

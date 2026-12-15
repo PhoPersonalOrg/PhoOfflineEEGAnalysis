@@ -80,6 +80,7 @@ dependencies = [
     "gmsh>=4.15.0",
     "opencv-python>=4.5.0",
     "phopymnehelper",
+    "phopybehavioralhelper",
     "py-pho-timeline",
     "deffcode>=0.2.6",
     "dxcam>=0.0.5",
@@ -141,6 +142,7 @@ override-dependencies = [
 # If you need to lock on Windows only, you may need to temporarily remove this source
 mne = { path = "../mne-python", editable = true }
 phopymnehelper = { path = "../PhoPyMNEHelper", editable = true }
+phopybehavioralhelper = { path = "../PhoPyBehavioralHelper", editable = true }
 py-pho-timeline = { path = "../pyPhoTimeline", editable = true }
 phopylslhelper = { path = "../PhoPyLSLhelper", editable = true }
 phoemotivepocsensor3d = { path = "../phoEmotivEpocSensor3D", editable = true }
