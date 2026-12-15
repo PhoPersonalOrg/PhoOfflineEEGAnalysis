@@ -182,6 +182,10 @@ class DayRecordRowWidget(QWidget):
         coverage_label = record.get("coverage_label")
         if kind == "session" and coverage_label:
             chips.append(str(coverage_label))
+        routine_name = str(record.get("routine_name") or "").strip()
+        routine_chip = f"Routine: {routine_name}" if kind == "session" and routine_name else None
+        if routine_chip:
+            chips.append(routine_chip)
         behavior_chip = f"Behavior: {record.get('behavior_status') or 'pending'}" if is_behavior_video_record(record) else None
         if behavior_chip:
             chips.append(behavior_chip)
@@ -206,6 +210,9 @@ class DayRecordRowWidget(QWidget):
                 chip.setStyleSheet(DesignTokens.stream_chip_qss())
                 if coverage_label and str(chip_txt) == str(coverage_label):
                     chip.setToolTip(coverage_tip)
+                if routine_chip and chip_txt == routine_chip:
+                    rid = str(record.get("routine_id") or "")
+                    chip.setToolTip(f"Lifestyle routine from PhoPyBehavioralHelper ({rid})" if rid else "Lifestyle routine from PhoPyBehavioralHelper")
                 if behavior_chip and chip_txt == behavior_chip and record.get("behavior_status"):
                     chip.setStyleSheet(DesignTokens.status_badge_qss(str(record.get("behavior_status"))))
                     chip.setToolTip("Behavior features (presence / movement / drinking / medication candidates)")
@@ -364,13 +371,16 @@ class DayDetailPanel(QFrame):
         self._all_records = list(records or [])
         n_sess = sum(1 for r in self._all_records if r.get("kind") == "session")
         n_media = len(self._all_records) - n_sess
-        self.day_header_label.setText(self._format_days_header(normalized, n_sess, n_media))
+        routine_names = sorted({str(r.get("routine_name")).strip() for r in self._all_records if r.get("kind") == "session" and str(r.get("routine_name") or "").strip()})
+        self.day_header_label.setText(self._format_days_header(normalized, n_sess, n_media, routine_names=routine_names))
         self._rebuild_list()
 
 
     @staticmethod
-    def _format_days_header(days: Sequence[datetime], n_sess: int, n_media: int) -> str:
+    def _format_days_header(days: Sequence[datetime], n_sess: int, n_media: int, *, routine_names: Optional[Sequence[str]] = None) -> str:
         suffix = f"{n_sess} session(s), {n_media} media"
+        if routine_names:
+            suffix = f"{suffix} · {', '.join(routine_names)}"
         if not days:
             return "Select a day"
         if len(days) == 1:

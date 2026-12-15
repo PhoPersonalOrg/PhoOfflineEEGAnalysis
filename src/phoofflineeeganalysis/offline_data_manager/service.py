@@ -547,6 +547,8 @@ class OfflineDataManagerService:
                         "mat_path": _clean_optional_str(getattr(row, "mat_path", None)),
                         "source_root": _clean_optional_str(getattr(row, "source_root", None)),
                         "error": _clean_optional_str(getattr(row, "error", None)),
+                        "routine_id": _clean_optional_str(getattr(row, "routine_id", None)),
+                        "routine_name": _clean_optional_str(getattr(row, "routine_name", None)),
                         "computation_coverage": coverage,
                         "coverage_label": coverage.get("coverage_label") or f"0/{n_required}",
                         "missing_computations": list(coverage.get("missing") or []),
