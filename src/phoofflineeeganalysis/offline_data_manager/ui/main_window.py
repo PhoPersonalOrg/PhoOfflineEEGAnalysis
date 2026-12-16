@@ -163,6 +163,24 @@ class _CatalogRefreshWorker(QObject):
             self.failed.emit(token, traceback.format_exc())
 
 
+class _TimelineHandoffWorker(QObject):
+    """Run the blocking timeline socket/spawn handoff off the manager GUI thread."""
+
+    finished = pyqtSignal(str)
+    failed = pyqtSignal(str)
+
+    def __init__(self, fn: Callable[[], str]):
+        super().__init__()
+        self._fn = fn
+
+
+    def run(self) -> None:
+        try:
+            self.finished.emit(self._fn())
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 def _day_key(day: datetime) -> str:
     return day.strftime("%Y-%m-%d")
 
@@ -227,6 +245,10 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self._catalog_refresh_queued: Optional[Dict[str, Any]] = None
         self._applied_catalog_fp: Optional[tuple] = None
         self._applied_catalog_detail: bool = False
+        self._timeline_handoff_thread: Optional[QThread] = None
+        self._timeline_handoff_worker: Optional[_TimelineHandoffWorker] = None
+        self._timeline_handoff_records: List[Dict[str, Any]] = []
+        self._timeline_handoff_mode: str = "append"
 
         self.toolbar = ManagerToolBar(parent=self)
         self.addToolBar(Qt.TopToolBarArea, self.toolbar)
@@ -539,27 +561,60 @@ class PhoOfflineDataManagerWindow(QMainWindow):
     def _on_open_sessions_in_timeline(self, records: List[Dict[str, Any]], mode: str = "append") -> None:
         if not records:
             return
-        try:
-            result = self.service.open_sessions_in_timeline(records, mode=mode)
-            n = len(records)
-            desc = (records[0].get("filename") or "session.xdf") if n == 1 else f"{n} EEG sessions"
-            any_cached = any(str(r.get("status") or "").lower() in ("computed", "exported") for r in records)
-            skip_bundles = any(r.get("prefer_cached_bundles") is False for r in records)
-            notes: List[str] = []
-            if skip_bundles:
-                notes.append("no pyramid bundles")
-            elif any_cached:
-                notes.append("prefer cached spectrograms")
-            cache_note = f" ({'; '.join(notes)})" if notes else ""
-            verb = "Replaced running timeline with" if str(mode).lower() == "replace" else "Merged/focused in running timeline:"
-            if result == "ipc":
-                self.statusBar().showMessage(f"{verb} {desc}{cache_note}", 5000)
-            elif result == "ipc_error":
-                QMessageBox.warning(self, "Open in Timeline", f"Running timeline rejected session handoff for:\n{desc}")
-            else:
-                self.statusBar().showMessage(f"Started offline timeline for: {desc}{cache_note}", 5000)
-        except Exception as exc:
-            QMessageBox.warning(self, "Open in Timeline", str(exc))
+        if self._timeline_handoff_thread is not None:
+            self.statusBar().showMessage("Opening timeline…")
+            return
+        self.statusBar().showMessage("Opening timeline…")
+        snapshot = [dict(record) if isinstance(record, dict) else record for record in records]
+        self._timeline_handoff_records = snapshot
+        self._timeline_handoff_mode = str(mode or "append")
+        worker = _TimelineHandoffWorker(lambda: self.service.open_sessions_in_timeline(snapshot, mode=self._timeline_handoff_mode))
+        thread = QThread(self)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._on_timeline_handoff_finished)
+        worker.failed.connect(self._on_timeline_handoff_failed)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(self._clear_timeline_handoff)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        self._timeline_handoff_thread = thread
+        self._timeline_handoff_worker = worker
+        thread.start()
+
+
+    def _on_timeline_handoff_finished(self, result: str) -> None:
+        records = list(self._timeline_handoff_records)
+        mode = self._timeline_handoff_mode
+        n = len(records)
+        if n == 0:
+            return
+        desc = (records[0].get("filename") or "session.xdf") if n == 1 and isinstance(records[0], dict) else f"{n} EEG sessions"
+        any_cached = any(str(r.get("status") or "").lower() in ("computed", "exported") for r in records if isinstance(r, dict))
+        skip_bundles = any(isinstance(r, dict) and r.get("prefer_cached_bundles") is False for r in records)
+        notes: List[str] = []
+        if skip_bundles:
+            notes.append("no pyramid bundles")
+        elif any_cached:
+            notes.append("prefer cached spectrograms")
+        cache_note = f" ({'; '.join(notes)})" if notes else ""
+        verb = "Replaced running timeline with" if str(mode).lower() == "replace" else "Merged/focused in running timeline:"
+        if result == "ipc":
+            self.statusBar().showMessage(f"{verb} {desc}{cache_note}", 5000)
+        elif result == "ipc_error":
+            QMessageBox.warning(self, "Open in Timeline", f"Running timeline rejected session handoff for:\n{desc}")
+        else:
+            self.statusBar().showMessage(f"Started offline timeline for: {desc}{cache_note}", 5000)
+
+
+    def _on_timeline_handoff_failed(self, message: str) -> None:
+        QMessageBox.warning(self, "Open in Timeline", message)
+
+
+    def _clear_timeline_handoff(self) -> None:
+        self._timeline_handoff_thread = None
+        self._timeline_handoff_worker = None
 
 
     def _on_open_in_timeline(self, record: Dict[str, Any]) -> None:

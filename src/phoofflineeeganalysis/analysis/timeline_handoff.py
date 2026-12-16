@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -82,11 +83,23 @@ def resolve_offline_python(pyphotimeline_root: Optional[Path] = None) -> Path:
     return Path(sys.executable)
 
 
+def _caller_is_gui_thread() -> bool:
+    """True when this thread owns the ``QApplication`` and may call ``processEvents``."""
+    from qtpy.QtCore import QThread
+    from qtpy.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        return False
+    return QThread.currentThread() is app.thread()
+
+
 def _wait_for_socket_response(sock, timeout_ms: int) -> bool:
     """Wait for response bytes, pumping the Qt event loop so a same-process server can accept."""
     from qtpy.QtWidgets import QApplication
 
     app = QApplication.instance()
+    pump_gui = _caller_is_gui_thread()
     remaining = max(0, int(timeout_ms))
     slice_ms = 50
     while remaining >= 0:
@@ -94,7 +107,7 @@ def _wait_for_socket_response(sock, timeout_ms: int) -> bool:
             return True
         if sock.waitForReadyRead(min(slice_ms, max(remaining, 0))):
             return True
-        if app is not None:
+        if pump_gui and app is not None:
             app.processEvents()
         if sock.bytesAvailable() > 0:
             return True
@@ -103,6 +116,34 @@ def _wait_for_socket_response(sock, timeout_ms: int) -> bool:
             break
     ## END while remaining >= 0....
     return sock.bytesAvailable() > 0
+
+
+def _timeline_spawn_log_path() -> Path:
+    return Path(tempfile.gettempdir()) / "pypho_timeline_offline.log"
+
+
+def _breakaway_was_rejected(exc: BaseException) -> bool:
+    """True when Windows refused ``CREATE_BREAKAWAY_FROM_JOB`` (access denied)."""
+    if not isinstance(exc, OSError):
+        return False
+    winerror = getattr(exc, "winerror", None)
+    if winerror in (5, 87):
+        return True
+    return exc.errno in (1, 13)
+
+
+def _popen_detached(cmd: List[str], *, cwd: str, env: Dict[str, str], stdout_handle: Any) -> subprocess.Popen:
+    """Start *cmd* outside the parent console and, on Windows, outside the parent job when allowed."""
+    popen_kwargs: Dict[str, Any] = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": stdout_handle, "stderr": subprocess.STDOUT}
+    if sys.platform == "win32":
+        base_flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        try:
+            return subprocess.Popen(cmd, creationflags=base_flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **popen_kwargs)
+        except OSError as exc:
+            if not _breakaway_was_rejected(exc):
+                raise
+            return subprocess.Popen(cmd, creationflags=base_flags, **popen_kwargs)
+    return subprocess.Popen(cmd, start_new_session=True, **popen_kwargs)
 
 
 def _build_clean_child_env(pyphotimeline_root: Optional[Path] = None, python_exe: Optional[Path] = None) -> Dict[str, str]:
@@ -342,7 +383,14 @@ def spawn_offline_timeline_sessions(sessions: Sequence[Union[str, Path, Dict[str
     if interaction_root:
         clean_env.setdefault("PHO_INTERACTION_OUTPUT_ROOT", interaction_root)
     _LAST_SPAWN_MONOTONIC = time.monotonic()
-    return subprocess.Popen(cmd, cwd=str(root), env=clean_env)
+    log_path = _timeline_spawn_log_path()
+    log_fh = open(log_path, "ab", buffering=0)
+    try:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        log_fh.write(f"\n----- {stamp} spawn -----\n".encode("utf-8", errors="replace"))
+        return _popen_detached(cmd, cwd=str(root), env=clean_env, stdout_handle=log_fh)
+    finally:
+        log_fh.close()
 
 
 def spawn_offline_timeline(xdf_path: Union[str, Path], start: Any = None, end: Any = None, prefer_cached_spectrograms: Optional[bool] = None, status: Optional[str] = None) -> subprocess.Popen:
