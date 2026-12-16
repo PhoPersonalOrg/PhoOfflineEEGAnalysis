@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
@@ -42,7 +42,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_day ON sessions(recording_day_date);
 CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
-CREATE INDEX IF NOT EXISTS idx_sessions_routine ON sessions(routine_id);
 
 CREATE TABLE IF NOT EXISTS session_computations (
     xdf_path TEXT NOT NULL,
@@ -819,13 +818,15 @@ class SessionCatalog:
             with self._connect() as conn:
                 for _, row in df.iterrows():
                     day_dt = row.get("recording_day_date")
-                    if day_dt is None or (isinstance(day_dt, float) and pd.isna(day_dt)):
+                    if day_dt is None or pd.isna(day_dt):
                         continue
                     if isinstance(day_dt, pd.Timestamp):
                         day = day_dt.date()
                     elif isinstance(day_dt, datetime):
                         day = day_dt.date()
                     else:
+                        continue
+                    if not isinstance(day, date) or pd.isna(day):
                         continue
                     routine = active_routine(catalog, day)
                     rid = routine.id if routine is not None else None

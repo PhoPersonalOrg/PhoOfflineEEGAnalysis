@@ -10,7 +10,7 @@ Usage (PowerShell, from the repo root):
     uv run --frozen python run_batch_pipeline.py all --days 120
     uv run --frozen python run_batch_pipeline.py all --days 120 --also transcribe,transcripts-lsl,behavior,screen --transcribe-format REC_continuous_video_recorder --transcript-recordings-dir "M:\\ScreenRecordings\\EyeTrackerVR_Recordings"
 
-Steps (in ``all`` order): discover, media, transcribe*, transcripts-lsl*, transcripts-db, backfill, compute, behavior*, screen*, run   (* = opt-in via --also)
+Steps (in ``all`` order): discover, media, transcribe*, transcripts-lsl*, transcripts-db, backfill, compute, binge, behavior*, screen*, interaction*, run   (* = opt-in via --also)
 """
 
 from __future__ import annotations
@@ -41,8 +41,8 @@ from phoofflineeeganalysis.offline_data_manager.session_catalog import SessionCa
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_WHISPER_REPO = REPO_ROOT.parent / "whisper-timestamped"
-ALL_STEPS = ["discover", "media", "transcribe", "transcripts-lsl", "transcripts-db", "backfill", "compute", "behavior", "screen", "interaction", "run"]
-DEFAULT_ALL_STEPS = ["discover", "media", "transcripts-db", "backfill", "compute", "run"]
+ALL_STEPS = ["discover", "media", "transcribe", "transcripts-lsl", "transcripts-db", "backfill", "compute", "binge", "behavior", "screen", "interaction", "run"]
+DEFAULT_ALL_STEPS = ["discover", "media", "transcripts-db", "backfill", "compute", "binge", "run"]
 MATCH_TOLERANCE_S = 120.0
 # Outputs the summary row + NPZ read. Already-complete sessions skip the graph and yield an empty result, so these are
 # forced into the run list (served from the disk node cache when present, so this is cheap).
@@ -334,6 +334,19 @@ def step_compute(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, An
 	return {"n_computed": len(need), "n_summary": len(summary_rows), "n_npz": n_npz}
 
 
+def step_binge(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
+	"""Classify sleep-window binge epochs from IOGraph and interaction focus."""
+	from phopybehavioralhelper.bootstrap import ensure_loaded
+
+	ensure_loaded()
+	start_local, end_local = resolve_window(args)
+	results = runner.service.compute_binge_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
+	for day, result in results.items():
+		print(f"  {day}: status={result.status} intervals={result.n_intervals} minutes={result.n_minutes:.0f} skipped={result.skipped}")
+	## END for day, result in results.items()...
+	return {"n_days": len(results)}
+
+
 def step_behavior(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	start_local, end_local = resolve_window(args)
 	res = runner.service.compute_behavior_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
@@ -397,6 +410,7 @@ STEP_FUNCS: Dict[str, Callable[[CohortRunner, argparse.Namespace], Dict[str, Any
 	"transcripts-db": step_transcripts_db,
 	"backfill": step_backfill,
 	"compute": step_compute,
+	"binge": step_binge,
 	"behavior": step_behavior,
 	"screen": step_screen,
 	"interaction": step_interaction,
@@ -461,6 +475,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+	from phopybehavioralhelper.bootstrap import ensure_loaded
+
+	ensure_loaded()
 	args = build_parser().parse_args(argv)
 	if args.outputs_root:
 		outputs_root = Path(args.outputs_root)

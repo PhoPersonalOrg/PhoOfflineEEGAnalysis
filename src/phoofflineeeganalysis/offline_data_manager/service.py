@@ -455,12 +455,13 @@ class OfflineDataManagerService:
         payload: Dict[str, Any] = {
             "sessions_df": sessions_df,
             "media_df": media_df,
+            "binge_df": self.binge_calendar_dataframe(),
         }
         if build_datasource:
             try:
                 from phoofflineeeganalysis.analysis.UI.CustomCalendarWidget import CalendarDatasource
 
-                payload["datasource"] = CalendarDatasource(xdf_stream_infos_df=sessions_df, video_infos_df=media_df)
+                payload["datasource"] = CalendarDatasource(xdf_stream_infos_df=sessions_df, video_infos_df=media_df, binge_days_df=payload["binge_df"])
             except Exception:
                 payload["datasource"] = None
         return payload
@@ -511,6 +512,15 @@ class OfflineDataManagerService:
                 return False
 
         records: List[Dict[str, Any]] = []
+        binge_by_day: Dict[str, Tuple[int, float]] = {}
+        try:
+            binge_df = self.binge_calendar_dataframe()
+            if len(binge_df):
+                for brow in binge_df.itertuples():
+                    binge_by_day[str(getattr(brow, "day", ""))[:10]] = (int(getattr(brow, "n_intervals", 0) or 0), float(getattr(brow, "n_minutes", 0) or 0))
+                ## END for brow in binge_df.itertuples()...
+        except Exception:
+            binge_by_day = {}
         if len(sessions_df) > 0 and "recording_day_date" in sessions_df.columns:
             s_days = pd.to_datetime(sessions_df["recording_day_date"], utc=True, errors="coerce")
             s_mask = s_days.map(_day_in_selection)
@@ -532,6 +542,13 @@ class OfflineDataManagerService:
                         coverage = self.session_computation_coverage(xdf_p)
                     except Exception:
                         coverage = {"n_present": 0, "n_required": n_required, "missing": [], "stale": [], "present": [], "coverage_label": f"0/{n_required}", "complete": False}
+                day_raw = getattr(row, "recording_day_date", None)
+                if isinstance(day_raw, pd.Timestamp):
+                    day_key = day_raw.strftime("%Y-%m-%d")
+                elif isinstance(day_raw, datetime):
+                    day_key = day_raw.strftime("%Y-%m-%d")
+                else:
+                    day_key = str(day_raw or "")[:10]
                 records.append(
                     {
                         "kind": "session",
@@ -553,6 +570,8 @@ class OfflineDataManagerService:
                         "coverage_label": coverage.get("coverage_label") or f"0/{n_required}",
                         "missing_computations": list(coverage.get("missing") or []),
                         "stale_computations": list(coverage.get("stale") or []),
+                        "binge_n_intervals": int(binge_by_day.get(day_key, (0, 0.0))[0]),
+                        "binge_n_minutes": float(binge_by_day.get(day_key, (0, 0.0))[1]),
                     }
                 )
             ## END for row in sessions_df.loc[s_mask].itertuples()...
@@ -705,6 +724,39 @@ class OfflineDataManagerService:
         store = InteractionStore(recipe_from_process_defaults(self.paths.process_defaults).get("output_root"))
         intervals, timeseries, events, manifest = store.load_day(day)
         return {"intervals": intervals, "timeseries": timeseries, "events": events, "manifest": manifest, "summary": manifest, "day_dir": store.day_dir(day)}
+
+
+    def binge_calendar_dataframe(self) -> pd.DataFrame:
+        """Per-day binge counts for the month calendar."""
+        from phoofflineeeganalysis.binge_epochs.store import BingeDayIndex
+
+        try:
+            return BingeDayIndex().load_calendar_dataframe()
+        except Exception:
+            return pd.DataFrame(columns=["day", "status", "n_intervals", "n_minutes", "day_dir", "recording_day_date"])
+
+
+    def compute_binge_days(self, days: Sequence[Any], *, progress: Optional[Callable[..., None]] = None, force: bool = False) -> Dict[str, Any]:
+        """Classify binge epochs for catalog days from IOGraph XDF samples and interaction intervals."""
+        from phoofflineeeganalysis.behavior_video.timeutils import parse_day
+        from phoofflineeeganalysis.binge_epochs.pipeline import compute_binge_day
+        from phopybehavioralhelper.bootstrap import ensure_loaded
+
+        ensure_loaded()
+        sessions = self.session_catalog.load_sessions_dataframe()
+        day_keys = pd.to_datetime(sessions["recording_day_date"], utc=True, errors="coerce").dt.strftime("%Y-%m-%d") if len(sessions) else None
+        results: Dict[str, Any] = {}
+        for day in days:
+            day_date = parse_day(day)
+            key = day_date.isoformat()
+            paths: List[str] = []
+            if day_keys is not None:
+                paths = sessions.loc[day_keys == key, "xdf_path"].dropna().astype(str).tolist()
+            if progress is not None:
+                progress(f"binge {key} ({len(paths)} xdf)")
+            results[key] = compute_binge_day(day_date, paths, force=force)
+        ## END for day in days...
+        return results
 
 
     def open_sessions_in_timeline(self, records_or_paths: Sequence[Union[Dict[str, Any], str, Path]], *, mode: str = "append", **kwargs: Any) -> str:

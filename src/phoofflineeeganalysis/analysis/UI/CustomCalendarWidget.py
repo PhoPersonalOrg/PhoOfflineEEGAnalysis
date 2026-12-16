@@ -101,8 +101,10 @@ class CalendarDatasource:
 
     xdf_stream_infos_df: pd.DataFrame = field()
     video_infos_df: Optional[pd.DataFrame] = field(default=None)
+    binge_days_df: Optional[pd.DataFrame] = field(default=None)
     eeg_only_stream_infos_df: pd.DataFrame = field(init=False)
     video_calendar_df: pd.DataFrame = field(init=False)
+    binge_by_day: dict = field(init=False, factory=dict)
 
     def __attrs_post_init__(self):
         src = self.xdf_stream_infos_df
@@ -144,6 +146,14 @@ class CalendarDatasource:
 
         self.eeg_only_stream_infos_df = eeg_df
         self.video_calendar_df = _normalize_video_df(self.video_infos_df)
+        self.binge_by_day = {}
+        binge = self.binge_days_df
+        if binge is not None and len(binge) > 0 and "day" in binge.columns:
+            for row in binge.itertuples():
+                key = str(getattr(row, "day", ""))[:10]
+                if key:
+                    self.binge_by_day[key] = int(getattr(row, "n_intervals", 0) or 0)
+            ## END for row in binge.itertuples()...
 
     def set_video_dataframe(self, video_infos_df: Optional[pd.DataFrame]) -> None:
         self.video_infos_df = video_infos_df
@@ -170,6 +180,11 @@ class CalendarDatasource:
         day_series = pd.to_datetime(self.video_calendar_df["recording_day_date"], utc=True, errors="coerce")
         mask = day_series.map(lambda v: _ensure_utc_day(v.to_pydatetime()) == day_date if pd.notna(v) else False)
         return self.video_calendar_df.loc[mask]
+
+
+    def binge_count_for_day(self, day_date: datetime) -> int:
+        day_date = _ensure_utc_day(day_date)
+        return int(self.binge_by_day.get(day_date.strftime("%Y-%m-%d"), 0))
 
 
 class CustomDataDisplayingCalendar(QCalendarWidget):
@@ -257,6 +272,18 @@ class CustomDataDisplayingCalendar(QCalendarWidget):
                 v_rect = QRectF(video_left, desired_top, video_width, desired_height)
                 painter.fillRect(v_rect, fill)
             ## END for v_row in videos_df.itertuples()....
+
+        binge_n = self.datasource.binge_count_for_day(converted_date)
+        if binge_n > 0:
+            from PyQt5.QtGui import QFont
+            badge = QRectF(float(rect.right()) - 36.0, float(rect.top()) + 2.0, 34.0, 14.0)
+            painter.fillRect(badge, QColor(196, 48, 92, 220))
+            painter.setPen(QColor(255, 255, 255))
+            font = QFont()
+            font.setPointSize(7)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(badge, Qt.AlignCenter, f"Binge {binge_n}")
 
 
 class SessionCalendarPanel(QWidget):

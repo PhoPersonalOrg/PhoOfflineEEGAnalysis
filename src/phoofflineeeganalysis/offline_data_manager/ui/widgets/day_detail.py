@@ -192,6 +192,10 @@ class DayRecordRowWidget(QWidget):
         interaction_chip = f"Interaction: {record.get('interaction_status') or 'pending'}" if is_interaction_record(record) else None
         if interaction_chip:
             chips.append(interaction_chip)
+        binge_n = int(record.get("binge_n_intervals") or 0)
+        binge_chip = f"Binge: {binge_n}" if kind == "session" and binge_n > 0 else None
+        if binge_chip:
+            chips.append(binge_chip)
         if chips:
             chip_row = QHBoxLayout()
             chip_row.setContentsMargins(0, 1, 0, 0)
@@ -219,6 +223,8 @@ class DayRecordRowWidget(QWidget):
                 if interaction_chip and chip_txt == interaction_chip and record.get("interaction_status"):
                     chip.setStyleSheet(DesignTokens.status_badge_qss(str(record.get("interaction_status"))))
                     chip.setToolTip("Interaction events (focus, windows, UI actions, switch rate)")
+                if binge_chip and chip_txt == binge_chip:
+                    chip.setToolTip("Binge epochs during the sleep period (IOGraph mouse or app focus)")
                 chip_row.addWidget(chip)
             ## END for chip_txt in chips...
 
@@ -372,15 +378,19 @@ class DayDetailPanel(QFrame):
         n_sess = sum(1 for r in self._all_records if r.get("kind") == "session")
         n_media = len(self._all_records) - n_sess
         routine_names = sorted({str(r.get("routine_name")).strip() for r in self._all_records if r.get("kind") == "session" and str(r.get("routine_name") or "").strip()})
-        self.day_header_label.setText(self._format_days_header(normalized, n_sess, n_media, routine_names=routine_names))
+        binge_n = max((int(r.get("binge_n_intervals") or 0) for r in self._all_records if r.get("kind") == "session"), default=0)
+        binge_min = max((float(r.get("binge_n_minutes") or 0) for r in self._all_records if r.get("kind") == "session"), default=0.0)
+        self.day_header_label.setText(self._format_days_header(normalized, n_sess, n_media, routine_names=routine_names, binge_n=binge_n, binge_min=binge_min))
         self._rebuild_list()
 
 
     @staticmethod
-    def _format_days_header(days: Sequence[datetime], n_sess: int, n_media: int, *, routine_names: Optional[Sequence[str]] = None) -> str:
+    def _format_days_header(days: Sequence[datetime], n_sess: int, n_media: int, *, routine_names: Optional[Sequence[str]] = None, binge_n: int = 0, binge_min: float = 0.0) -> str:
         suffix = f"{n_sess} session(s), {n_media} media"
         if routine_names:
             suffix = f"{suffix} · {', '.join(routine_names)}"
+        if binge_n > 0:
+            suffix = f"{suffix} · Binge: {binge_n} ({binge_min:.0f} min)"
         if not days:
             return "Select a day"
         if len(days) == 1:

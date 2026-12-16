@@ -1,0 +1,76 @@
+"""Day pipeline: IOGraph mouse and/or interaction app_focus inside sleep → binge epochs."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any, Optional, Sequence, Union
+
+import pandas as pd
+
+from phoofflineeeganalysis.behavior_video.timeutils import parse_day
+from phoofflineeeganalysis.binge_epochs.interaction_load import load_interaction_intervals
+from phoofflineeeganalysis.binge_epochs.iograph_load import load_iograph_detail_from_xdfs
+from phoofflineeeganalysis.binge_epochs.store import BingeDayIndex, BingeEpochStore, default_binge_output_root
+
+
+@dataclass
+class BingeDayResult:
+    day: str
+    status: str
+    n_intervals: int
+    n_minutes: float
+    day_dir: Optional[Path]
+    skipped: bool = False
+
+
+def _source_stamp(xdf_paths: Sequence[Union[str, Path]], interaction_path: Optional[Path]) -> str:
+    parts = []
+    for raw in xdf_paths:
+        path = Path(raw)
+        try:
+            stat = path.stat()
+            parts.append(f"{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}")
+        except OSError:
+            parts.append(str(path))
+    ## END for raw in xdf_paths...
+
+    if interaction_path is not None and interaction_path.is_file():
+        stat = interaction_path.stat()
+        parts.append(f"interaction|{stat.st_mtime_ns}|{stat.st_size}")
+    digest = hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()
+    return digest
+
+
+def compute_binge_day(day: Any, xdf_paths: Sequence[Union[str, Path]], *, force: bool = False, output_root: Optional[Union[str, Path]] = None, interaction_root: Optional[Union[str, Path]] = None, detail_df: Optional[pd.DataFrame] = None, interaction_intervals_df: Optional[pd.DataFrame] = None) -> BingeDayResult:
+    """Classify one calendar day and persist epochs. Either signal source may be absent."""
+    from phopybehavioralhelper.bootstrap import classify_binge_epochs, ensure_loaded
+
+    ensure_loaded()
+    day_date: date = parse_day(day)
+    day_key = day_date.isoformat()
+    store = BingeEpochStore(output_root or default_binge_output_root())
+    index = BingeDayIndex(store.root)
+    from phoofflineeeganalysis.interaction_events.store import InteractionStore
+
+    interaction_path = InteractionStore(interaction_root).day_dir(day_date).joinpath("intervals.parquet")
+    stamp = _source_stamp(xdf_paths, interaction_path if interaction_intervals_df is None else None)
+    if detail_df is not None or interaction_intervals_df is not None:
+        stamp = stamp + "|injected"
+    previous = store.read_manifest(day_date)
+    if not force and previous.get("source_stamp") == stamp and previous.get("status") == "computed":
+        return BingeDayResult(day=day_key, status="computed", n_intervals=int(previous.get("n_intervals") or 0), n_minutes=float(previous.get("n_minutes") or 0), day_dir=store.day_dir(day_date), skipped=True)
+
+    mouse = detail_df if detail_df is not None else load_iograph_detail_from_xdfs(xdf_paths)
+    focus = interaction_intervals_df if interaction_intervals_df is not None else load_interaction_intervals(day_date, root=interaction_root)
+    epochs = classify_binge_epochs(mouse, interaction_intervals_df=focus)
+    if len(mouse) == 0 and (focus is None or len(focus) == 0):
+        status = "empty"
+    else:
+        status = "computed"
+    day_dir = store.write_day(day_date, epochs, status=status, xdf_paths=list(xdf_paths), source_stamp=stamp)
+    manifest = store.read_manifest(day_date)
+    index.upsert(day_key, status=status, n_intervals=int(manifest.get("n_intervals") or 0), n_minutes=float(manifest.get("n_minutes") or 0), day_dir=str(day_dir))
+    return BingeDayResult(day=day_key, status=status, n_intervals=int(manifest.get("n_intervals") or 0), n_minutes=float(manifest.get("n_minutes") or 0), day_dir=day_dir, skipped=False)
