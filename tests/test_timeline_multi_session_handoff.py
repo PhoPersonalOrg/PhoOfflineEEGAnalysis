@@ -356,8 +356,13 @@ def test_open_sessions_in_timeline_batch_ipc_and_clean_spawn_env(tmp_path: Path,
     if sys.platform == "win32":
         flags = int(popen_calls[0]["creationflags"])
         assert flags & subprocess.CREATE_NEW_PROCESS_GROUP
-        assert flags & subprocess.DETACHED_PROCESS
+        assert flags & subprocess.CREATE_NO_WINDOW
+        assert not (flags & subprocess.DETACHED_PROCESS)
         assert flags & subprocess.CREATE_BREAKAWAY_FROM_JOB
+        startupinfo = popen_calls[0].get("startupinfo")
+        assert startupinfo is not None
+        assert startupinfo.dwFlags & subprocess.STARTF_USESHOWWINDOW
+        assert startupinfo.wShowWindow == subprocess.SW_HIDE
     else:
         assert popen_calls[0]["start_new_session"] is True
 
@@ -419,5 +424,6 @@ def test_spawn_retries_without_breakaway_when_access_denied(tmp_path: Path, monk
     assert len(flags_seen) == 2
     assert flags_seen[0] & subprocess.CREATE_BREAKAWAY_FROM_JOB
     assert not (flags_seen[1] & subprocess.CREATE_BREAKAWAY_FROM_JOB)
-    assert flags_seen[1] & subprocess.DETACHED_PROCESS
+    assert flags_seen[1] & subprocess.CREATE_NO_WINDOW
+    assert not (flags_seen[1] & subprocess.DETACHED_PROCESS)
     assert flags_seen[1] & subprocess.CREATE_NEW_PROCESS_GROUP

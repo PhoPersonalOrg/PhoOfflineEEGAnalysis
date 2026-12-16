@@ -74,9 +74,12 @@ def resolve_pyphotimeline_root() -> Path:
 
 def resolve_offline_python(pyphotimeline_root: Optional[Path] = None) -> Path:
     root = pyphotimeline_root if pyphotimeline_root is not None else resolve_pyphotimeline_root()
-    venv_py = root / ".venv" / "Scripts" / "python.exe"
-    if venv_py.exists():
-        return venv_py
+    for name in ("pythonw.exe", "python.exe"):
+        venv_py = root / ".venv" / "Scripts" / name
+        if venv_py.exists():
+            return venv_py
+    ## END for name in ("pythonw.exe", "python.exe")...
+
     venv_py_unix = root / ".venv" / "bin" / "python"
     if venv_py_unix.exists():
         return venv_py_unix
@@ -133,10 +136,18 @@ def _breakaway_was_rejected(exc: BaseException) -> bool:
 
 
 def _popen_detached(cmd: List[str], *, cwd: str, env: Dict[str, str], stdout_handle: Any) -> subprocess.Popen:
-    """Start *cmd* outside the parent console and, on Windows, outside the parent job when allowed."""
+    """Start *cmd* outside the parent console and, on Windows, outside the parent job when allowed.
+
+    ``DETACHED_PROCESS`` is not combined with ``CREATE_NO_WINDOW``: Windows ignores the latter when the former is set,
+    and a console-subsystem ``python.exe`` with redirected stdout still opens an empty console.
+    """
     popen_kwargs: Dict[str, Any] = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": stdout_handle, "stderr": subprocess.STDOUT}
     if sys.platform == "win32":
-        base_flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = subprocess.SW_HIDE
+        popen_kwargs["startupinfo"] = startupinfo
+        base_flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         try:
             return subprocess.Popen(cmd, creationflags=base_flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **popen_kwargs)
         except OSError as exc:

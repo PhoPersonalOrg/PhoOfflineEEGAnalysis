@@ -4,19 +4,19 @@ overview: Stop the post-load viewport from fighting itself when PODM opens pyPho
 todos:
   - id: zoom-once
     content: Zoom cold-start and IPC loads to loaded XDF bounds; ignore catalog start/end unless they overlap
-    status: pending
+    status: completed
   - id: stop-feedback
     content: Keep programmatic zoom from re-entering via X-link, window_scrolled, and calendar start-only scroll; sync overview region once
-    status: pending
+    status: completed
   - id: relayout-docks
     content: Recompute dock splitter sizes after the dock area has a real height, then one viewport update
-    status: pending
+    status: completed
   - id: hide-console
     content: Spawn timeline with pythonw and CREATE_NO_WINDOW; update handoff tests
-    status: pending
+    status: completed
   - id: hist-off-thread
     content: Move historical-session directory scan off the GUI thread during cold start
-    status: pending
+    status: completed
 isProject: false
 ---
 
