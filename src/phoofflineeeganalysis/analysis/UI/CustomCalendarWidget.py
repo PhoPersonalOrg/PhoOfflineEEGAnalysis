@@ -218,6 +218,98 @@ class CalendarDatasource:
         return int(self.binge_by_day.get(day_date.strftime("%Y-%m-%d"), 0))
 
 
+def _format_overlay_start(row) -> str:
+    """12-hour start label (``8:55a``) for one EEG/media interval bar."""
+    for attr in ("first_timestamp_dt", "recording_datetime"):
+        value = getattr(row, attr, None)
+        if isinstance(value, datetime) and not pd.isna(value):
+            return format_time_of_day_12h(value)
+    ## END for attr in ("first_timestamp_dt", "recording_datetime")...
+
+    first_rel = float(getattr(row, "first_timestamp_rel", 0.0) or 0.0)
+    seconds = int(round(min(max(first_rel, 0.0), 0.999999) * 86400.0))
+    hour, rem = divmod(seconds, 3600)
+    return format_time_of_day_12h(datetime(2000, 1, 1, hour, rem // 60))
+
+
+def paint_calendar_day_overlays(painter, content_rect, date, datasource, *, show_video_overlay: bool = True, binge_font: Optional[QFont] = None, show_time_labels: bool = False) -> None:
+    """Paint EEG status bars, media strips, and binge badges inside one day rectangle.
+
+    ``content_rect`` is the timed body of the day (month cell, or the hour column below a week/day header).
+    Y position uses ``first_timestamp_rel`` / ``duration_rel`` (0 at the top of the day, 1 at the bottom).
+    """
+    if datasource is None:
+        return
+    if not hasattr(datasource, "_eeg_by_day"):
+        datasource._rebuild_day_index()
+
+    year = date.year() if callable(date.year) else date.year
+    month = date.month() if callable(date.month) else date.month
+    day = date.day() if callable(date.day) else date.day
+    day_key = f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+    found_df = datasource.sessions_frame_for_key(day_key)
+    videos_df = datasource.videos_frame_for_key(day_key) if show_video_overlay else datasource._empty_video
+    has_videos = videos_df is not None and len(videos_df) > 0
+    binge_n = int(datasource.binge_by_day.get(day_key, 0) or 0)
+    if (found_df is None or len(found_df) == 0) and not has_videos and binge_n <= 0:
+        return
+
+    if binge_font is None:
+        binge_font = QFont()
+        binge_font.setPointSize(7)
+        binge_font.setBold(True)
+    label_font = QFont()
+    label_font.setPointSize(7)
+
+    painter.save()
+    rect = content_rect
+    if found_df is not None and len(found_df) > 0:
+        desired_width = rect.width() * (0.76 if has_videos else 0.90)
+        for a_row in found_df.itertuples():
+            status = getattr(a_row, "status", "discovered") or "discovered"
+            fill = STATUS_COLORS.get(str(status), STATUS_COLORS["discovered"])
+            duration_rel = float(getattr(a_row, "duration_rel", 0.05) or 0.05)
+            first_rel = float(getattr(a_row, "first_timestamp_rel", 0.1) or 0.1)
+            desired_height = max(2.0, float(rect.height()) * duration_rel)
+            desired_top = float(rect.top()) + float(rect.height()) * first_rel
+            if desired_top + desired_height > rect.bottom():
+                desired_height = max(2.0, float(rect.bottom()) - desired_top)
+            a_rect = QRectF(rect.left(), desired_top, desired_width, desired_height)
+            painter.fillRect(a_rect, fill)
+            if show_time_labels and desired_height >= 12.0 and desired_width >= 40.0:
+                painter.save()
+                painter.setClipRect(a_rect)
+                painter.setPen(QColor(255, 255, 255))
+                painter.setFont(label_font)
+                painter.drawText(a_rect.adjusted(3.0, 0.0, -2.0, 0.0), int(Qt.AlignVCenter | Qt.AlignLeft), _format_overlay_start(a_row))
+                painter.restore()
+        ## END for a_row in found_df.itertuples()...
+
+    if has_videos:
+        video_left = float(rect.left()) + float(rect.width()) * 0.80
+        video_width = max(3.0, float(rect.width()) * 0.16)
+        for v_row in videos_df.itertuples():
+            category = str(getattr(v_row, "category", "default") or "default")
+            fill = VIDEO_CATEGORY_COLORS.get(category, VIDEO_CATEGORY_COLORS["default"])
+            duration_rel = float(getattr(v_row, "duration_rel", 0.03) or 0.03)
+            first_rel = float(getattr(v_row, "first_timestamp_rel", 0.1) or 0.1)
+            desired_height = max(2.0, float(rect.height()) * duration_rel)
+            desired_top = float(rect.top()) + float(rect.height()) * first_rel
+            if desired_top + desired_height > rect.bottom():
+                desired_height = max(2.0, float(rect.bottom()) - desired_top)
+            v_rect = QRectF(video_left, desired_top, video_width, desired_height)
+            painter.fillRect(v_rect, fill)
+        ## END for v_row in videos_df.itertuples()...
+
+    if binge_n > 0:
+        badge = QRectF(float(rect.right()) - 36.0, float(rect.top()) + 2.0, 34.0, 14.0)
+        painter.fillRect(badge, QColor(196, 48, 92, 220))
+        painter.setPen(QColor(255, 255, 255))
+        painter.setFont(binge_font)
+        painter.drawText(badge, Qt.AlignCenter, f"Binge {binge_n}")
+    painter.restore()
+
+
 class CustomDataDisplayingCalendar(QCalendarWidget):
     """Month-grid calendar that paints session intervals colored by status and optional video bars."""
 
@@ -266,59 +358,7 @@ class CustomDataDisplayingCalendar(QCalendarWidget):
 
     def paintCell(self, painter, rect, date):
         QCalendarWidget.paintCell(self, painter, rect, date)
-        datasource = self.datasource
-        if datasource is None:
-            return
-
-        day_key = f"{date.year():04d}-{date.month():02d}-{date.day():02d}"
-        if not hasattr(datasource, "_eeg_by_day"):
-            datasource._rebuild_day_index()
-        found_df = datasource.sessions_frame_for_key(day_key)
-        videos_df = datasource.videos_frame_for_key(day_key) if self._show_video_overlay else datasource._empty_video
-        has_videos = videos_df is not None and len(videos_df) > 0
-        binge_n = int(datasource.binge_by_day.get(day_key, 0) or 0)
-        if (found_df is None or len(found_df) == 0) and not has_videos and binge_n <= 0:
-            return
-
-        if found_df is not None and len(found_df) > 0:
-            desired_width = rect.width() * (0.76 if has_videos else 0.90)
-            for a_row in found_df.itertuples():
-                status = getattr(a_row, "status", "discovered") or "discovered"
-                fill = STATUS_COLORS.get(str(status), STATUS_COLORS["discovered"])
-                duration_rel = float(getattr(a_row, "duration_rel", 0.05) or 0.05)
-                first_rel = float(getattr(a_row, "first_timestamp_rel", 0.1) or 0.1)
-                desired_height = max(2.0, float(rect.height()) * duration_rel)
-                desired_start_y = float(rect.height()) * first_rel
-                desired_top = float(rect.top()) + desired_start_y
-                if desired_top + desired_height > rect.bottom():
-                    desired_height = max(2.0, float(rect.bottom()) - desired_top)
-                a_rect = QRectF(rect.left(), desired_top, desired_width, desired_height)
-                painter.fillRect(a_rect, fill)
-            ## END for a_row in found_df.itertuples()....
-
-        if has_videos:
-            video_left = float(rect.left()) + float(rect.width()) * 0.80
-            video_width = max(3.0, float(rect.width()) * 0.16)
-            for v_row in videos_df.itertuples():
-                category = str(getattr(v_row, "category", "default") or "default")
-                fill = VIDEO_CATEGORY_COLORS.get(category, VIDEO_CATEGORY_COLORS["default"])
-                duration_rel = float(getattr(v_row, "duration_rel", 0.03) or 0.03)
-                first_rel = float(getattr(v_row, "first_timestamp_rel", 0.1) or 0.1)
-                desired_height = max(2.0, float(rect.height()) * duration_rel)
-                desired_start_y = float(rect.height()) * first_rel
-                desired_top = float(rect.top()) + desired_start_y
-                if desired_top + desired_height > rect.bottom():
-                    desired_height = max(2.0, float(rect.bottom()) - desired_top)
-                v_rect = QRectF(video_left, desired_top, video_width, desired_height)
-                painter.fillRect(v_rect, fill)
-            ## END for v_row in videos_df.itertuples()....
-
-        if binge_n > 0:
-            badge = QRectF(float(rect.right()) - 36.0, float(rect.top()) + 2.0, 34.0, 14.0)
-            painter.fillRect(badge, QColor(196, 48, 92, 220))
-            painter.setPen(QColor(255, 255, 255))
-            painter.setFont(self._binge_font)
-            painter.drawText(badge, Qt.AlignCenter, f"Binge {binge_n}")
+        paint_calendar_day_overlays(painter, rect, date, self.datasource, show_video_overlay=self._show_video_overlay, binge_font=self._binge_font, show_time_labels=False)
 
 
 class SessionCalendarPanel(QWidget):

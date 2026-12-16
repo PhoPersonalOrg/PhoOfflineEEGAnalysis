@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -14,11 +14,13 @@ from PyQt5.QtGui import QMouseEvent, QPen
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QCalendarWidget,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -29,6 +31,12 @@ from phoofflineeeganalysis.analysis.UI.CustomCalendarWidget import (
     _ensure_utc_day,
 )
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
+from phoofflineeeganalysis.offline_data_manager.ui.widgets.timed_calendar_grid import TimedCalendarGrid
+
+_MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_MONTH_FULL = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+_WEEKDAY_FULL = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_VIEW_MODES = (("month", "Month"), ("week", "Week"), ("day", "Day"))
 
 
 def _qdate_to_utc_day(qdate: QDate) -> datetime:
@@ -50,6 +58,22 @@ def _inclusive_qdate_span(a: QDate, b: QDate) -> Set[QDate]:
     ## END while cur <= b...
 
     return out
+
+
+def format_week_title(start: QDate, end: QDate) -> str:
+    """``Dec 14 – 20, 2026`` or ``Dec 28 – Jan 3, 2027``."""
+    left = f"{_MONTH_ABBR[start.month() - 1]} {start.day()}"
+    if start.month() == end.month() and start.year() == end.year():
+        return f"{left} – {end.day()}, {end.year()}"
+    right = f"{_MONTH_ABBR[end.month() - 1]} {end.day()}, {end.year()}"
+    return f"{left} – {right}"
+
+
+def format_day_title(day: QDate) -> str:
+    """``Wednesday, December 16, 2026``."""
+    weekday = _WEEKDAY_FULL[day.dayOfWeek() - 1]
+    month = _MONTH_FULL[day.month() - 1]
+    return f"{weekday}, {month} {day.day()}, {day.year()}"
 
 
 class StyledMonthCalendar(CustomDataDisplayingCalendar):
@@ -118,7 +142,7 @@ class StyledMonthCalendar(CustomDataDisplayingCalendar):
         return [_qdate_to_utc_day(d) for d in self.selected_days()]
 
 
-    def set_selected_days(self, days: Sequence[datetime], *, primary: Optional[datetime] = None) -> None:
+    def set_selected_days(self, days: Sequence[datetime], *, primary: Optional[datetime] = None, notify: bool = True) -> None:
         qdates = {_datetime_to_qdate(d) for d in days if isinstance(d, datetime)}
         if not qdates:
             qdates = {self.selectedDate()}
@@ -136,7 +160,8 @@ class StyledMonthCalendar(CustomDataDisplayingCalendar):
         finally:
             self._suppress_base_day_signal = False
         self.updateCells()
-        self._emit_days_selection_changed()
+        if notify:
+            self._emit_days_selection_changed()
 
 
     def apply_day_click(self, clicked: QDate, modifiers: Qt.KeyboardModifiers = Qt.NoModifier) -> None:
@@ -283,6 +308,22 @@ class MonthCalendarPanel(QFrame):
         self.month_title_label = QLabel("", self)
         self.month_title_label.setObjectName("PanelTitle")
         nav_row.addWidget(self.month_title_label)
+
+        self._view_mode = "month"
+        self._view_group = QButtonGroup(self)
+        self._view_group.setExclusive(True)
+        self._view_buttons = {}
+        for mode_key, mode_title in _VIEW_MODES:
+            btn = QPushButton(mode_title, self)
+            btn.setObjectName("TabFilterButton")
+            btn.setCheckable(True)
+            btn.setChecked(mode_key == "month")
+            btn.clicked.connect(lambda _checked=False, key=mode_key: self.set_view_mode(key))
+            self._view_group.addButton(btn)
+            self._view_buttons[mode_key] = btn
+            nav_row.addWidget(btn)
+        ## END for mode_key, mode_title in _VIEW_MODES...
+
         nav_row.addStretch(1)
 
         self.btn_prev_month = QPushButton("< Prev", self)
@@ -301,12 +342,25 @@ class MonthCalendarPanel(QFrame):
         root.addWidget(self._build_legend_bar())
 
         self.calendar = StyledMonthCalendar(datasource=datasource, parent=self, show_video_overlay=show_media_overlay)
-        self.calendar.daySelectionChanged.connect(self.daySelected.emit)
-        self.calendar.daysSelectionChanged.connect(self.daysSelected.emit)
-        self.calendar.currentPageChanged.connect(self._on_page_changed)
-        root.addWidget(self.calendar, stretch=1)
+        self.timed_grid = TimedCalendarGrid(datasource=datasource, parent=self, show_video_overlay=show_media_overlay, mode="week")
+        self._anchor = QDate(self.calendar.selectedDate())
+        self.timed_grid.set_anchor(self._anchor)
+        self.timed_grid.set_first_day_of_week(self.calendar.firstDayOfWeek())
+        self.timed_grid.set_selected_days(self.calendar.selected_days_utc(), primary=self.calendar.selected_days_utc()[-1] if self.calendar.selected_days_utc() else None, notify=False)
 
-        self._refresh_month_header()
+        self._stack = QStackedWidget(self)
+        self._stack.addWidget(self.calendar)
+        self._stack.addWidget(self.timed_grid)
+        self._stack.setCurrentIndex(0)
+
+        self.calendar.daySelectionChanged.connect(self.daySelected.emit)
+        self.calendar.daysSelectionChanged.connect(self._on_calendar_days_selected)
+        self.calendar.currentPageChanged.connect(self._on_page_changed)
+        self.timed_grid.daysSelectionChanged.connect(self._on_grid_days_selected)
+        self.timed_grid.daySelectionChanged.connect(self.daySelected.emit)
+        root.addWidget(self._stack, stretch=1)
+
+        self._refresh_header()
 
 
     def _build_legend_bar(self) -> QFrame:
@@ -370,32 +424,118 @@ class MonthCalendarPanel(QFrame):
         return hbox
 
 
+    def view_mode(self) -> str:
+        return self._view_mode
+
+
+    def set_view_mode(self, mode: str) -> None:
+        mode = str(mode)
+        if mode not in ("month", "week", "day"):
+            return
+        btn = self._view_buttons.get(mode)
+        if btn is not None and not btn.isChecked():
+            btn.setChecked(True)
+        changing = mode != self._view_mode
+        self._view_mode = mode
+        if mode == "month":
+            self._stack.setCurrentIndex(0)
+            if changing:
+                focus = QDate(self.calendar.selectedDate())
+                self._anchor = focus
+                self.calendar.setCurrentPage(focus.year(), focus.month())
+        else:
+            if changing:
+                self._anchor = QDate(self.calendar.selectedDate())
+            self.timed_grid.set_first_day_of_week(self.calendar.firstDayOfWeek())
+            self.timed_grid.set_mode(mode)
+            self.timed_grid.set_anchor(self._anchor)
+            self._stack.setCurrentIndex(1)
+        self._refresh_header()
+
+
+    def visible_focus_utc(self) -> datetime:
+        """Day the Week/Day page is anchored on. Month mode reports the primary selected day."""
+        if self._view_mode == "month":
+            return self.selected_day_utc()
+        return _qdate_to_utc_day(self._anchor)
+
+
+    def visible_span(self) -> Tuple[datetime, datetime]:
+        """Inclusive UTC midnights covered by the current page (month, week, or day)."""
+        if self._view_mode == "month":
+            year = self.calendar.yearShown()
+            month = self.calendar.monthShown()
+            start = datetime(year, month, 1, tzinfo=timezone.utc)
+            if month == 12:
+                end = datetime(year + 1, 1, 1, tzinfo=timezone.utc) - timedelta(days=1)
+            else:
+                end = datetime(year, month + 1, 1, tzinfo=timezone.utc) - timedelta(days=1)
+            return start, end
+        days = self.timed_grid.visible_qdates()
+        return _qdate_to_utc_day(days[0]), _qdate_to_utc_day(days[-1])
+
+
     def _on_prev_month(self) -> None:
-        self.calendar.showPreviousMonth()
-        self._refresh_month_header()
+        self._step_page(-1)
 
 
     def _on_next_month(self) -> None:
-        self.calendar.showNextMonth()
-        self._refresh_month_header()
+        self._step_page(1)
+
+
+    def _step_page(self, direction: int) -> None:
+        if self._view_mode == "month":
+            if direction < 0:
+                self.calendar.showPreviousMonth()
+            else:
+                self.calendar.showNextMonth()
+            self._refresh_header()
+            return
+        step_days = 7 if self._view_mode == "week" else 1
+        self._anchor = self._anchor.addDays(step_days * direction)
+        self.timed_grid.set_anchor(self._anchor)
+        self._refresh_header()
 
 
     def _on_today(self) -> None:
         today = QDate.currentDate()
         self.set_selected_days([_qdate_to_utc_day(today)])
-        self.calendar.setCurrentPage(today.year(), today.month())
-        self._refresh_month_header()
 
 
     def _on_page_changed(self, _year: int, _month: int) -> None:
+        self._refresh_header()
+
+
+    def _refresh_header(self) -> None:
         self._refresh_month_header()
 
 
     def _refresh_month_header(self) -> None:
+        if self._view_mode == "week":
+            days = self.timed_grid.visible_qdates()
+            self.month_title_label.setText(format_week_title(days[0], days[-1]))
+            return
+        if self._view_mode == "day":
+            self.month_title_label.setText(format_day_title(self._anchor))
+            return
         year = self.calendar.yearShown()
         month = self.calendar.monthShown()
         dt = datetime(year, month, 1)
         self.month_title_label.setText(dt.strftime("%B %Y"))
+
+
+    def _on_calendar_days_selected(self, days: list) -> None:
+        if days:
+            primary = _qdate_to_utc_day(self.calendar.selectedDate())
+            self.timed_grid.set_selected_days(days, primary=primary, notify=False)
+        self.daysSelected.emit(list(days))
+
+
+    def _on_grid_days_selected(self, days: list) -> None:
+        if days:
+            primary = _qdate_to_utc_day(self.timed_grid.primary_qdate())
+            self.calendar.set_selected_days(days, primary=primary, notify=False)
+        self.daysSelected.emit(list(days))
 
 
     def selected_day_utc(self) -> datetime:
@@ -408,24 +548,26 @@ class MonthCalendarPanel(QFrame):
 
     def set_selected_day(self, day: datetime) -> None:
         self.set_selected_days([day], primary=day)
-        self.calendar.setCurrentPage(day.year, day.month)
-        self._refresh_month_header()
 
 
     def set_selected_days(self, days: Sequence[datetime], *, primary: Optional[datetime] = None) -> None:
         self.calendar.set_selected_days(days, primary=primary)
         if days:
             focus = primary if primary is not None else max(days, key=lambda d: d.timestamp() if d.tzinfo else d.replace(tzinfo=timezone.utc).timestamp())
+            self._anchor = _datetime_to_qdate(focus)
+            self.timed_grid.set_anchor(self._anchor)
             self.calendar.setCurrentPage(focus.year, focus.month)
-        self._refresh_month_header()
+        self._refresh_header()
 
 
     def set_datasource(self, datasource: CalendarDatasource) -> None:
         self.calendar.set_datasource(datasource)
+        self.timed_grid.set_datasource(datasource)
 
 
     def set_show_media_overlay(self, enabled: bool) -> None:
         self.calendar.set_show_video_overlay(enabled)
+        self.timed_grid.set_show_video_overlay(enabled)
 
 
 def create_preview_month_calendar() -> MonthCalendarPanel:
