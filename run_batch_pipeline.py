@@ -277,16 +277,68 @@ def step_backfill(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, A
 	return {"rows": n}
 
 
+def _eligible_paths_missing_recipe_goals(runner: CohortRunner, status: pd.DataFrame, args: argparse.Namespace) -> List[Path]:
+	"""Eligible window sessions whose catalog provenance is missing any current recipe goal (including optional extras)."""
+	from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_goals, recipe_from_process_defaults
+
+	if status.empty:
+		return []
+	goals = list(effective_goals(recipe_from_process_defaults(runner.service.paths.process_defaults)))
+	if not goals:
+		return []
+	prov = runner.catalog.list_computations()
+	have: Dict[str, set] = {}
+	if not prov.empty and "xdf_path" in prov.columns and "node_id" in prov.columns:
+		for stored_path, node_id in zip(prov["xdf_path"], prov["node_id"]):
+			have.setdefault(str(stored_path), set()).add(str(node_id))
+		## END for stored_path, node_id in zip(prov["xdf_path"], prov["node_id"])...
+
+	min_size = float(args.min_size_mb)
+	retry_failed = bool(args.retry_failed)
+	out: List[Path] = []
+	for _, row in status.iterrows():
+		size_mb = float(row["size_mb"])
+		catalog_status = str(row.get("catalog_status") or "")
+		eligible = size_mb >= min_size and (retry_failed or catalog_status.lower() != "failed")
+		if not eligible:
+			continue
+		p = Path(str(row["xdf_path"]))
+		present = have.get(str(p), set())
+		if not present:
+			try:
+				present = have.get(str(p.resolve()), set())
+			except OSError:
+				present = set()
+		if any(goal not in present for goal in goals):
+			out.append(p)
+	## END for _, row in status.iterrows()...
+
+	return out
+
+
 def step_compute(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
-	"""Compute sessions lacking a summary row or spectrogram NPZ; exports both per session as it finishes (path-keyed, so recording.xdf never collides)."""
+	"""Compute sessions lacking a summary row, spectrogram NPZ, or any current recipe goal; exports summary + NPZ per session (path-keyed, so recording.xdf never collides)."""
 	from main_analyze_run import SpectogramPlottingHelper
 
 	start_local, end_local = resolve_window(args)
 	status = build_status_frame(runner, start_local=start_local, end_local=end_local, timezone_name=args.timezone, min_size_mb=args.min_size_mb, retry_failed=bool(args.retry_failed))
-	need = [Path(p) for p in status.loc[status["needs_compute"], "xdf_path"]] if not status.empty else []
+	recipe_gap = _eligible_paths_missing_recipe_goals(runner, status, args)
+	recipe_gap_keys = {str(p) for p in recipe_gap}
+	need: List[Path] = []
+	n_recipe_only = 0
+	if not status.empty:
+		for raw_path, needs_summary in zip(status["xdf_path"], status["needs_compute"]):
+			p = Path(str(raw_path))
+			missing_goals = str(p) in recipe_gap_keys
+			if bool(needs_summary) or missing_goals:
+				if missing_goals and not bool(needs_summary):
+					n_recipe_only += 1
+				need.append(p)
+		## END for raw_path, needs_summary in zip(status["xdf_path"], status["needs_compute"])...
+
 	if args.limit is not None:
 		need = need[:int(args.limit)]
-	print(f"{len(need)} session(s) to compute in {start_local}..{end_local} (newest first)")
+	print(f"{len(need)} session(s) to compute in {start_local}..{end_local} (newest first; {n_recipe_only} already had summary/NPZ but are missing recipe goals)")
 	if args.dry_run or not need:
 		for p in need:
 			print(f"  {SessionCatalog.display_filename_for_xdf_path(p)}  {p}")

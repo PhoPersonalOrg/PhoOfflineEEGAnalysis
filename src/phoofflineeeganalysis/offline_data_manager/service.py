@@ -743,7 +743,7 @@ class OfflineDataManagerService:
 
 
     def compute_binge_days(self, days: Sequence[Any], *, progress: Optional[Callable[..., None]] = None, force: bool = False) -> Dict[str, Any]:
-        """Classify binge epochs for catalog days from the IOGraph database, XDF samples, and interaction intervals."""
+        """Classify binge epochs for catalog days from the IOGraph database, CSV exports, XDF samples, and interaction intervals."""
         from phoofflineeeganalysis.behavior_video.timeutils import parse_day
         from phoofflineeeganalysis.binge_epochs.pipeline import compute_binge_day
         from phopybehavioralhelper.bootstrap import ensure_loaded
@@ -761,7 +761,8 @@ class OfflineDataManagerService:
             if progress is not None:
                 progress(f"binge {key} ({len(paths)} xdf)")
             configured_sqlite = self.paths.process_defaults.get("iograph_sqlite_path") or None
-            results[key] = compute_binge_day(day_date, paths, force=force, sqlite_path=configured_sqlite)
+            configured_csv = self.paths.process_defaults.get("iograph_csv_dir") or None
+            results[key] = compute_binge_day(day_date, paths, force=force, sqlite_path=configured_sqlite, csv_dir=configured_csv)
         ## END for day in days...
         return results
 
