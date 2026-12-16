@@ -163,7 +163,9 @@ class CohortRunner:
 
     def _load_metrics(self, paths: Sequence[Path], feature_sets: Sequence[str], *, timezone_name: str, preferred_keys: Optional[Mapping[str, str]] = None, start_local=None, end_local=None) -> pd.DataFrame:
         primary = feature_sets[0] if feature_sets else SESSION_SUMMARY_FEATURE_SET
-        self.backfill_summaries(feature_set_id=primary)
+        # Summary CSVs are session_summary_v1 only. Backfilling them into another feature set would mix whole-head scalars into laterality rows.
+        if primary == SESSION_SUMMARY_FEATURE_SET:
+            self.backfill_summaries(feature_set_id=primary)
         df = self.feature_store.load_frame(feature_set_id=primary, xdf_paths=None, preferred_cache_keys=preferred_keys)
         if df.empty:
             return df

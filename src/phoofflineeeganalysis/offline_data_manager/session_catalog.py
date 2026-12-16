@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
@@ -207,8 +208,14 @@ class SessionCatalog:
 
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=60.0, check_same_thread=False)
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.DatabaseError:
+            pass
         return conn
 
 
@@ -385,10 +392,12 @@ class SessionCatalog:
         if n_most_recent is not None and n_most_recent > 0:
             found = found[:n_most_recent]
 
-        for a_path in found:
+        for idx, a_path in enumerate(found):
             matched_root = self._match_source_root(Path(a_path), dir_list) or Path(a_path).parent
             self.upsert_session(xdf_path=a_path, status="discovered", source_root=matched_root, preserve_advanced_status=True)
-        ## END for a_path in found...
+            if (idx + 1) % 25 == 0:
+                time.sleep(0)
+        ## END for idx, a_path in enumerate(found)...
 
         if enrich_streams and found:
             self.enrich_streams_for_paths(found)
@@ -398,12 +407,14 @@ class SessionCatalog:
     def enrich_streams_for_paths(self, paths: Sequence[Union[str, Path]]) -> int:
         """Inspect XDF stream headers for *paths* and persist ``streams_json`` chips."""
         enriched = 0
-        for raw_path in paths:
+        for idx, raw_path in enumerate(paths):
             chips = inspect_xdf_stream_chips(raw_path)
             if chips:
                 self.upsert_session(xdf_path=raw_path, streams=chips, preserve_advanced_status=True)
                 enriched += 1
-        ## END for raw_path in paths...
+            if (idx + 1) % 8 == 0:
+                time.sleep(0)
+        ## END for idx, raw_path in enumerate(paths)...
 
         return enriched
 
@@ -813,32 +824,45 @@ class SessionCatalog:
         df = self.load_sessions_dataframe()
         if len(df) == 0:
             return 0
-        n_updated = 0
+        pending: List[tuple] = []
+        for idx, row in enumerate(df.itertuples()):
+            day_dt = getattr(row, "recording_day_date", None)
+            if day_dt is None or pd.isna(day_dt):
+                continue
+            if isinstance(day_dt, pd.Timestamp):
+                day = day_dt.date()
+            elif isinstance(day_dt, datetime):
+                day = day_dt.date()
+            else:
+                continue
+            if not isinstance(day, date) or pd.isna(day):
+                continue
+            routine = active_routine(catalog, day)
+            rid = routine.id if routine is not None else None
+            rname = routine.name if routine is not None else None
+            cur_rid = getattr(row, "routine_id", None)
+            cur_name = getattr(row, "routine_name", None)
+            if cur_rid is not None and not isinstance(cur_rid, str) and pd.isna(cur_rid):
+                cur_rid = None
+            if cur_name is not None and not isinstance(cur_name, str) and pd.isna(cur_name):
+                cur_name = None
+            if cur_rid == rid and cur_name == rname:
+                continue
+            pending.append((rid, rname, _utc_now_iso(), str(row.xdf_path)))
+            if (idx + 1) % 40 == 0:
+                time.sleep(0)
+        ## END for idx, row in enumerate(df.itertuples())...
+
+        if not pending:
+            return 0
         with self._lock:
             with self._connect() as conn:
-                for _, row in df.iterrows():
-                    day_dt = row.get("recording_day_date")
-                    if day_dt is None or pd.isna(day_dt):
-                        continue
-                    if isinstance(day_dt, pd.Timestamp):
-                        day = day_dt.date()
-                    elif isinstance(day_dt, datetime):
-                        day = day_dt.date()
-                    else:
-                        continue
-                    if not isinstance(day, date) or pd.isna(day):
-                        continue
-                    routine = active_routine(catalog, day)
-                    rid = routine.id if routine is not None else None
-                    rname = routine.name if routine is not None else None
-                    cur = conn.execute("SELECT routine_id, routine_name FROM sessions WHERE xdf_path = ?", (str(row["xdf_path"]),)).fetchone()
-                    if cur is not None and cur["routine_id"] == rid and cur["routine_name"] == rname:
-                        continue
-                    conn.execute("UPDATE sessions SET routine_id = ?, routine_name = ?, updated_at = ? WHERE xdf_path = ?", (rid, rname, _utc_now_iso(), str(row["xdf_path"])))
-                    n_updated += 1
-                ## END for _, row in df.iterrows()...
+                conn.executemany(
+                    "UPDATE sessions SET routine_id = ?, routine_name = ?, updated_at = ? WHERE xdf_path = ?",
+                    pending,
+                )
                 conn.commit()
-        return n_updated
+        return len(pending)
 
 
     def list_sessions_in_local_window(self, *, start_local=None, end_local=None, weekdays=None, timezone_name: str = "America/Los_Angeles", xdf_paths=None):

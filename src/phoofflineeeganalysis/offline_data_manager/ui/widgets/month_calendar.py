@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Set, Tuple
@@ -75,6 +76,38 @@ class StyledMonthCalendar(CustomDataDisplayingCalendar):
             pass
         self.selectionChanged.connect(self._on_styled_selection_changed)
         self._install_view_click_filters()
+        # QCalendarWidget repaints every cell on each resize step. Keep at most ~30 paints/sec
+        # while the splitter or window is moving, then draw the final size when the drag settles.
+        self._resize_updates_paused = False
+        self._last_resize_paint = 0.0
+        self._resize_coalesce = QTimer(self)
+        self._resize_coalesce.setSingleShot(True)
+        self._resize_coalesce.timeout.connect(self._finish_resize_coalesce)
+
+
+    def resizeEvent(self, event) -> None:
+        # Before the window is shown, paint normally so previews and offscreen grabs stay filled.
+        if not self.isVisible():
+            super().resizeEvent(event)
+            return
+        now = time.monotonic()
+        if (now - self._last_resize_paint) < 0.032:
+            if not self._resize_updates_paused:
+                self._resize_updates_paused = True
+                self.setUpdatesEnabled(False)
+            super().resizeEvent(event)
+            self._resize_coalesce.start(32)
+            return
+        self._last_resize_paint = now
+        self._resize_updates_paused = False
+        self.setUpdatesEnabled(True)
+        super().resizeEvent(event)
+
+
+    def _finish_resize_coalesce(self) -> None:
+        self._resize_updates_paused = False
+        self.setUpdatesEnabled(True)
+        self.update()
 
 
     def selected_days(self) -> List[QDate]:

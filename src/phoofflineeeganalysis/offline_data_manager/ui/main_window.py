@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +15,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Union
 
 import pandas as pd
 from PyQt5.QtCore import QObject, Qt, QThread, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QPalette
 from PyQt5.QtWidgets import (
     QAction,
     QApplication,
@@ -54,25 +57,137 @@ class _CallableWorker(QObject):
     def __init__(self, fn: Callable[[Callable[..., None]], Any]):
         super().__init__()
         self._fn = fn
+        self._last_progress_at: Optional[float] = None
+        self._last_progress_key: Optional[str] = None
+        self._pending_progress: Optional[tuple] = None
+
+
+    def _flush_pending_progress(self) -> None:
+        pending = self._pending_progress
+        self._pending_progress = None
+        if pending is None:
+            return
+        self.progress.emit(pending[0])
+        self.progress_detail.emit(pending[1])
 
 
     def run(self) -> None:
         try:
             def _emit(message: str, *, current: Optional[int] = None, total: Optional[int] = None, active_sessions: Optional[Sequence[str]] = None) -> None:
-                self.progress.emit(str(message))
-                detail: Dict[str, Any] = {"message": str(message)}
+                text = str(message)
+                detail: Dict[str, Any] = {"message": text}
                 if current is not None:
                     detail["current"] = int(current)
                 if total is not None:
                     detail["total"] = int(total)
                 if active_sessions is not None:
                     detail["active_sessions"] = [str(s) for s in active_sessions]
+                # Collapse "frame 12/1000" style repeats so the log does not flood the UI thread.
+                key = re.sub(r"\d+", "#", text)
+                now = time.monotonic()
+                same_phase = key == self._last_progress_key
+                if same_phase and self._last_progress_at is not None and (now - self._last_progress_at) < 0.12:
+                    self._pending_progress = (text, detail)
+                    return
+                if self._pending_progress is not None and self._pending_progress[0] != text:
+                    self._flush_pending_progress()
+                self._last_progress_key = key
+                self._last_progress_at = now
+                self._pending_progress = None
+                self.progress.emit(text)
                 self.progress_detail.emit(detail)
 
             result = self._fn(_emit)
+            self._flush_pending_progress()
             self.finished.emit(result)
         except Exception:
             self.failed.emit(traceback.format_exc())
+
+
+class _CatalogRefreshBridge(QObject):
+    """Lives on the GUI thread and queues catalog snapshots onto the refresh worker."""
+
+    submit = pyqtSignal(object)
+
+
+class _CatalogRefreshWorker(QObject):
+    """Build calendar/day snapshots off the GUI thread so compute and discover keep the window live."""
+
+    ready = pyqtSignal(int, object)
+    failed = pyqtSignal(int, str)
+
+    def __init__(self, service: OfflineDataManagerService):
+        super().__init__()
+        self._service = service
+
+
+    def run_spec(self, spec: object) -> None:
+        if not isinstance(spec, dict):
+            return
+        token = int(spec.get("token") or 0)
+        try:
+            time.sleep(0)
+            filters = spec.get("filters")
+            days = list(spec.get("days") or [])
+            include_coverage = bool(spec.get("include_coverage"))
+            include_media_results = bool(spec.get("include_media_results"))
+            payload = self._service.calendar_payload(modality_filters=filters, build_datasource=True)
+            records = self._service.records_for_days(
+                days,
+                modality_filters=filters,
+                include_coverage=include_coverage,
+                include_media_results=include_media_results,
+                calendar_frames=payload,
+            )
+            stats = self._service.stats() if spec.get("include_stats") else None
+            sessions_df = payload.get("sessions_df")
+            computing_names: List[str] = []
+            if sessions_df is not None and len(sessions_df) > 0 and "status" in sessions_df.columns and "xdf_filename" in sessions_df.columns:
+                computing = sessions_df.loc[sessions_df["status"].astype(str).str.lower() == "computing", "xdf_filename"]
+                computing_names = [str(name) for name in computing.tolist() if name]
+            time.sleep(0)
+            self.ready.emit(
+                token,
+                {
+                    "filters": set(filters) if isinstance(filters, (set, list, tuple)) else set(),
+                    "days": days,
+                    "payload": payload,
+                    "records": records,
+                    "stats": stats,
+                    "computing_names": computing_names,
+                    "include_coverage": include_coverage,
+                    "include_stats": bool(spec.get("include_stats")),
+                },
+            )
+        except Exception:
+            self.failed.emit(token, traceback.format_exc())
+
+
+def _day_key(day: datetime) -> str:
+    return day.strftime("%Y-%m-%d")
+
+
+def _record_identity_from_record(record: Dict[str, Any]) -> str:
+    return str(record.get("path") or record.get("xdf_path") or record.get("video_path") or record.get("filename") or "")
+
+
+def _catalog_view_fingerprint(filters: Set[str], days: Sequence[datetime], payload: Dict[str, Any]) -> tuple:
+    """Cheap identity for a painted catalog view, used to skip redundant widget rebuilds."""
+    sessions = payload.get("sessions_df")
+    media = payload.get("media_df")
+
+    def _pairs(df: Any, key_col: str, val_col: str) -> tuple:
+        if df is None or len(df) == 0 or key_col not in getattr(df, "columns", []):
+            return ()
+        return tuple(zip(df[key_col].astype(str).tolist(), df[val_col].astype(str).tolist()))
+
+    return (
+        tuple(sorted(str(item) for item in filters)),
+        tuple(_day_key(day) for day in days),
+        _pairs(sessions, "xdf_path", "status"),
+        _pairs(media, "video_path", "category"),
+        0 if media is None else len(media),
+    )
 
 
 class PhoOfflineDataManagerWindow(QMainWindow):
@@ -83,7 +198,14 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self.service: OfflineDataManagerService = service if service is not None else OfflineDataManagerService(paths=paths)
         self.setWindowTitle("Pho Offline Data Manager")
         self.resize(1440, 900)
-        self.setStyleSheet(DesignTokens.app_stylesheet())
+        self.setFont(DesignTokens.ui_font(10))
+        palette = self.palette()
+        text = QColor(DesignTokens.Colors.TEXT_PRIMARY)
+        palette.setColor(QPalette.WindowText, text)
+        palette.setColor(QPalette.Text, text)
+        palette.setColor(QPalette.ButtonText, text)
+        self.setPalette(palette)
+        self.setStyleSheet(DesignTokens.app_stylesheet(restyle_every_widget=False))
 
         self._active_thread: Optional[QThread] = None
         self._active_worker: Optional[_CallableWorker] = None
@@ -97,6 +219,14 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self._menu_job_actions: List[QAction] = []
         self._active_modality_filters: Set[str] = set(ALL_MODALITY_KEYS)
         self._did_initial_day_jump: bool = not auto_select_latest_day
+        self._catalog_refresh_thread: Optional[QThread] = None
+        self._catalog_refresh_worker: Optional[_CatalogRefreshWorker] = None
+        self._catalog_refresh_bridge: Optional[_CatalogRefreshBridge] = None
+        self._catalog_refresh_token: int = 0
+        self._catalog_refresh_busy: bool = False
+        self._catalog_refresh_queued: Optional[Dict[str, Any]] = None
+        self._applied_catalog_fp: Optional[tuple] = None
+        self._applied_catalog_detail: bool = False
 
         self.toolbar = ManagerToolBar(parent=self)
         self.addToolBar(Qt.TopToolBarArea, self.toolbar)
@@ -278,9 +408,13 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         return active
 
 
-    def reload_catalogs(self) -> None:
+    def reload_catalogs(self, *, refresh_routines: bool = True) -> None:
         """Reload SQLite catalogs via ``self.service`` and update stats, calendar, and Day Detail."""
-        self.service.reload()
+        self._invalidate_catalog_refresh()
+        if self._active_thread is not None:
+            self._schedule_catalog_refresh(full=True)
+            return
+        self.service.reload(refresh_routines=refresh_routines)
         stats = self.service.stats()
         self.left_rail.update_stats(stats)
         n_sess = int(stats.get("total_sessions") or 0)
@@ -294,6 +428,9 @@ class PhoOfflineDataManagerWindow(QMainWindow):
 
 
     def _refresh_calendar_and_day(self, *, allow_initial_jump: bool = False) -> None:
+        if self._active_thread is not None and not allow_initial_jump:
+            self._schedule_catalog_refresh(full=False)
+            return
         eff_filters = self._effective_filters()
         payload = self.service.calendar_payload(modality_filters=eff_filters, build_datasource=True)
         datasource = payload.get("datasource")
@@ -301,14 +438,16 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             self.calendar_panel.set_datasource(datasource)
 
         selected_days = self.calendar_panel.selected_days_utc()
-        records = self.service.records_for_days(selected_days, modality_filters=eff_filters)
+        records = self.service.records_for_days(selected_days, modality_filters=eff_filters, calendar_frames=payload)
         if allow_initial_jump and not records:
             latest = self._find_latest_catalog_day(payload.get("sessions_df"), payload.get("media_df"))
             if latest is not None:
                 self.calendar_panel.set_selected_day(latest)
                 selected_days = self.calendar_panel.selected_days_utc()
-                records = self.service.records_for_days(selected_days, modality_filters=eff_filters)
+                records = self.service.records_for_days(selected_days, modality_filters=eff_filters, calendar_frames=payload)
         self.day_detail_panel.set_day_records(days=selected_days, records=records)
+        self._applied_catalog_fp = _catalog_view_fingerprint(eff_filters, selected_days, payload)
+        self._applied_catalog_detail = True
 
 
     @staticmethod
@@ -327,33 +466,43 @@ class PhoOfflineDataManagerWindow(QMainWindow):
 
 
     def _on_modality_filters_changed(self, active: object) -> None:
+        self._invalidate_catalog_refresh()
         if isinstance(active, set):
             self._active_modality_filters = set(active)
         self._refresh_calendar_and_day()
 
 
     def _on_media_overlay_toggled(self, enabled: bool) -> None:
+        self._invalidate_catalog_refresh()
         self.calendar_panel.set_show_media_overlay(enabled)
         self._refresh_calendar_and_day()
 
 
     def _on_days_selected(self, days_utc: object) -> None:
+        self._invalidate_catalog_refresh()
         if isinstance(days_utc, (list, tuple)) and days_utc:
             days = [d for d in days_utc if isinstance(d, datetime)]
         else:
             days = self.calendar_panel.selected_days_utc()
         if not days:
             days = [self.calendar_panel.selected_day_utc()]
+        if self._active_thread is not None:
+            self._schedule_catalog_refresh(full=False)
+            return
         records = self.service.records_for_days(days, modality_filters=self._effective_filters())
         self.day_detail_panel.set_day_records(days=days, records=records)
 
 
     def _on_day_selected(self, day_utc: Optional[datetime]) -> None:
+        self._invalidate_catalog_refresh()
         # Prefer multi-day signal; keep as fallback when only singular emit fires.
         days = self.calendar_panel.selected_days_utc()
         if not days:
             target = day_utc if day_utc is not None else self.calendar_panel.selected_day_utc()
             days = [target]
+        if self._active_thread is not None:
+            self._schedule_catalog_refresh(full=False)
+            return
         records = self.service.records_for_days(days, modality_filters=self._effective_filters())
         self.day_detail_panel.set_day_records(days=days, records=records)
 
@@ -490,20 +639,143 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self.statusBar().showMessage("Cancelling job...")
 
 
+    def _invalidate_catalog_refresh(self) -> None:
+        self._catalog_refresh_token += 1
+        self._catalog_refresh_queued = None
+
+
+    def _ensure_catalog_refresh_thread(self) -> None:
+        if self._catalog_refresh_thread is not None:
+            return
+        thread = QThread(self)
+        worker = _CatalogRefreshWorker(self.service)
+        worker.moveToThread(thread)
+        bridge = _CatalogRefreshBridge()
+        bridge.submit.connect(worker.run_spec, Qt.QueuedConnection)
+        worker.ready.connect(self._on_catalog_refresh_ready)
+        worker.failed.connect(self._on_catalog_refresh_failed)
+        self._catalog_refresh_thread = thread
+        self._catalog_refresh_worker = worker
+        self._catalog_refresh_bridge = bridge
+        thread.start()
+
+
+    def _schedule_catalog_refresh(self, *, full: bool) -> None:
+        """Reload the calendar and day list off the GUI thread."""
+        self._ensure_catalog_refresh_thread()
+        self._catalog_refresh_token += 1
+        spec = {
+            "token": self._catalog_refresh_token,
+            "days": list(self.calendar_panel.selected_days_utc()),
+            "filters": set(self._effective_filters()),
+            "include_coverage": bool(full),
+            "include_media_results": bool(full),
+            "include_stats": bool(full),
+        }
+        if self._catalog_refresh_busy:
+            self._catalog_refresh_queued = spec
+            return
+        self._catalog_refresh_busy = True
+        bridge = self._catalog_refresh_bridge
+        if bridge is not None:
+            bridge.submit.emit(spec)
+
+
+    def _pump_catalog_refresh_queue(self) -> None:
+        spec = self._catalog_refresh_queued
+        self._catalog_refresh_queued = None
+        if spec is None or self._catalog_refresh_bridge is None:
+            return
+        spec["token"] = self._catalog_refresh_token
+        spec["days"] = list(self.calendar_panel.selected_days_utc())
+        spec["filters"] = set(self._effective_filters())
+        self._catalog_refresh_busy = True
+        self._catalog_refresh_bridge.submit.emit(spec)
+
+
+    def _merge_prior_record_details(self, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        prior: Dict[str, Dict[str, Any]] = {}
+        for rec in self.day_detail_panel._all_records:
+            key = _record_identity_from_record(rec)
+            if key:
+                prior[key] = rec
+        ## END for rec in self.day_detail_panel._all_records...
+
+        if not prior:
+            return records
+        for rec in records:
+            old = prior.get(_record_identity_from_record(rec))
+            if old is None:
+                continue
+            if not rec.get("coverage_label") and old.get("coverage_label"):
+                rec["coverage_label"] = old.get("coverage_label")
+                rec["missing_computations"] = list(old.get("missing_computations") or [])
+                rec["stale_computations"] = list(old.get("stale_computations") or [])
+                rec["computation_coverage"] = old.get("computation_coverage") or {}
+            if rec.get("behavior_status") is None and old.get("behavior_status"):
+                rec["behavior_status"] = old.get("behavior_status")
+            if rec.get("interaction_status") is None and old.get("interaction_status"):
+                rec["interaction_status"] = old.get("interaction_status")
+        ## END for rec in records...
+
+        return records
+
+
+    def _on_catalog_refresh_ready(self, token: int, snap: object) -> None:
+        self._catalog_refresh_busy = False
+        if token != self._catalog_refresh_token or not isinstance(snap, dict):
+            self._pump_catalog_refresh_queue()
+            return
+        current_days = self.calendar_panel.selected_days_utc()
+        requested = snap.get("days") or []
+        if [_day_key(day) for day in current_days] != [_day_key(day) for day in requested if isinstance(day, datetime)]:
+            self._pump_catalog_refresh_queue()
+            return
+        payload = snap.get("payload") or {}
+        filters = snap.get("filters") or set()
+        include_coverage = bool(snap.get("include_coverage"))
+        fingerprint = _catalog_view_fingerprint(set(filters), current_days, payload)
+        needs_detail = include_coverage and not self._applied_catalog_detail
+        if fingerprint != self._applied_catalog_fp or needs_detail:
+            datasource = payload.get("datasource")
+            if datasource is not None:
+                self.calendar_panel.set_datasource(datasource)
+            records = list(snap.get("records") or [])
+            if not include_coverage:
+                records = self._merge_prior_record_details(records)
+            self.day_detail_panel.set_day_records(days=current_days, records=records)
+            self._applied_catalog_fp = fingerprint
+            self._applied_catalog_detail = include_coverage or self._applied_catalog_detail
+        stats = snap.get("stats")
+        if isinstance(stats, dict):
+            self.left_rail.update_stats(stats)
+            n_sess = int(stats.get("total_sessions") or 0)
+            n_media = int(stats.get("total_media") or 0)
+            summary = f"Loaded {n_sess:,} session(s), {n_media:,} media"
+            self.toolbar.set_summary_text(summary)
+        names = snap.get("computing_names") or []
+        if names and self._active_thread is not None:
+            done_hint = self.job_progress_bar.value()
+            total_hint = self.job_progress_bar.maximum()
+            progress_bit = f"{done_hint}/{total_hint} done — " if total_hint > 0 else ""
+            self.job_progress_label.setText(f"{self._job_name}: {progress_bit}computing: {', '.join(names)}")
+        self._pump_catalog_refresh_queue()
+
+
+    def _on_catalog_refresh_failed(self, token: int, err: str) -> None:
+        self._catalog_refresh_busy = False
+        self._pump_catalog_refresh_queue()
+        if token != self._catalog_refresh_token:
+            return
+        last = err.splitlines()[-1] if err else "unknown error"
+        self.log(f"Catalog refresh failed: {last}")
+
+
     def _on_poll_catalog(self) -> None:
-        try:
-            self._refresh_calendar_and_day()
-            sessions_df = self.service.session_catalog.load_sessions_dataframe()
-            if self._active_thread is not None and len(sessions_df) > 0 and "status" in sessions_df.columns:
-                computing = sessions_df.loc[sessions_df["status"].astype(str).str.lower() == "computing", "xdf_filename"]
-                names = [str(n) for n in computing.tolist() if n]
-                if names:
-                    done_hint = self.job_progress_bar.value()
-                    total_hint = self.job_progress_bar.maximum()
-                    progress_bit = f"{done_hint}/{total_hint} done — " if total_hint > 0 else ""
-                    self.job_progress_label.setText(f"{self._job_name}: {progress_bit}computing: {', '.join(names)}")
-        except Exception:
-            pass
+        if self._active_thread is None:
+            self._poll_timer.stop()
+            return
+        self._schedule_catalog_refresh(full=False)
 
 
     def _run_job(self, name: str, fn: Callable[[Callable[..., None]], Any], on_success: Callable[[Any], None], poll_catalog: bool = False, cancelable: bool = False, *, allow_compute_enqueue: bool = False) -> None:
@@ -524,15 +796,16 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         def _cleanup() -> None:
             if poll_catalog:
                 self._poll_timer.stop()
-            thread.quit()
-            thread.wait(5000)
-            worker.deleteLater()
-            thread.deleteLater()
             self._active_thread = None
             self._active_worker = None
             self._cancel_event = None
             self._job_cancelable = False
             self.btn_cancel_job.setText("Cancel")
+            # quit() returns to the event loop immediately. Waiting here froze the window
+            # for up to 5s at the end of every job.
+            thread.quit()
+            thread.finished.connect(thread.deleteLater)
+            worker.deleteLater()
 
         def _handle_finished(result: Any) -> None:
             self._last_job_cancelled = bool(cancelable and self._cancel_event is not None and self._cancel_event.is_set())
@@ -576,7 +849,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
 
         def _done(n_upserted: int) -> None:
             self.log(f"Discovered/upserted {n_upserted} session(s) into {self.service.session_catalog.db_path.as_posix()}")
-            self.reload_catalogs()
+            self._schedule_catalog_refresh(full=True)
 
         self._run_job("Discover Sessions", _work, _done)
 
@@ -587,7 +860,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
 
         def _done(n_enriched: int) -> None:
             self.log(f"Enriched XDF stream chips for {n_enriched} session(s).")
-            self.reload_catalogs()
+            self._schedule_catalog_refresh(full=True)
 
         self._run_job("Inspect XDF Stream Chips", _work, _done)
 
@@ -743,7 +1016,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
                     self.log(f"Dropped {n_dropped} queued compute session(s) after cancel.")
             else:
                 self.log(done_ok)
-            self.reload_catalogs()
+            self._schedule_catalog_refresh(full=True)
             if not self._last_job_cancelled and self._compute_queue:
                 QTimer.singleShot(0, self._drain_compute_queue)
 
@@ -781,7 +1054,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
                     self.log(f"  {day}: {getattr(day_res, 'status', '?')} labels={summary.get('label_counts', {})} present_frac={summary.get('present_frac')}")
                 ## END for day, day_res in (result.get("days") or {}).items()...
 
-            self.reload_catalogs()
+            self._schedule_catalog_refresh(full=True)
 
         self._run_job(job_label, _work, _done, cancelable=True)
 
@@ -816,7 +1089,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
                     self.log(f"  {day}: {getattr(day_res, 'status', '?')} events={getattr(day_res, 'n_events', 0)} intervals={len(getattr(day_res, 'intervals', []))}")
                 ## END for day, day_res in (result or {}).items()...
 
-            self.reload_catalogs()
+            self._schedule_catalog_refresh(full=True)
 
         self._run_job(job_label, _work, _done, cancelable=True)
 
@@ -835,7 +1108,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
 
         def _done(_result: Any) -> None:
             self.log("EEG processing cancelled." if self._last_job_cancelled else "EEG processing finished.")
-            self.reload_catalogs()
+            self._schedule_catalog_refresh(full=True)
 
         self._run_job("Process EEG Sessions", _work, _done, poll_catalog=True, cancelable=True)
 
@@ -858,7 +1131,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
                 f"skipped_incomplete={counts['skipped_incomplete']} missing_roots={counts['skipped_missing_roots']}; "
                 f"dedupe groups={dedupe['groups']} duplicate_rows={dedupe['duplicate_rows']}"
             )
-            self.reload_catalogs()
+            self._schedule_catalog_refresh(full=True)
 
         self._run_job("Ingest Media Metadata", _work, _done)
 
@@ -898,7 +1171,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
                 f"Consolidate (dry_run={params['dry_run']}): planned={result['planned']} "
                 f"copied={result['copied']} skipped={result['skipped']} failed={result['failed']}"
             )
-            self.reload_catalogs()
+            self._schedule_catalog_refresh(full=True)
 
         self._run_job("Consolidate Media", _work, _done)
 
@@ -924,6 +1197,9 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         if self._active_thread is not None and self._active_thread.isRunning():
             self._active_thread.quit()
             self._active_thread.wait(2000)
+        if self._catalog_refresh_thread is not None and self._catalog_refresh_thread.isRunning():
+            self._catalog_refresh_thread.quit()
+            self._catalog_refresh_thread.wait(1500)
         super().closeEvent(event)
 
 

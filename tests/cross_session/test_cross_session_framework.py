@@ -188,6 +188,7 @@ def test_builtin_analyses_register() -> None:
     assert "monday_tuesday_pair" in ids
     assert "weekday_linear_trend" in ids
     assert "within_day_early_late" in ids
+    assert "lateralization_trends" in ids
 
 
 def test_batch_lab_run_cross_session(tmp_path: Path) -> None:

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
+from phoofflineeeganalysis.binge_epochs.iograph_load import load_iograph_detail_for_day, merge_iograph_detail_frames, resolve_iograph_sqlite_path
 from phoofflineeeganalysis.binge_epochs.pipeline import compute_binge_day
 from phoofflineeeganalysis.binge_epochs.store import BingeDayIndex, BingeEpochStore
 
@@ -36,6 +39,72 @@ def test_mouse_sleep_bout_round_trip(tmp_path):
     assert int(index.iloc[0]["n_intervals"]) == first.n_intervals
     second = compute_binge_day("2026-10-08", [], output_root=tmp_path, detail_df=detail, interaction_intervals_df=pd.DataFrame())
     assert second.skipped is True
+
+
+def _write_mouse_db(path, t_unix: np.ndarray, x: np.ndarray, y: np.ndarray) -> None:
+    t_us = np.rint(np.asarray(t_unix, dtype=float) * 1_000_000.0).astype(np.int64)
+    conn = sqlite3.connect(path)
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE sessions (
+              session_id INTEGER PRIMARY KEY,
+              started_at_us INTEGER NOT NULL,
+              ended_at_us INTEGER,
+              app_version TEXT,
+              host TEXT
+            );
+            CREATE TABLE samples (
+              session_id INTEGER NOT NULL,
+              t_wall_us INTEGER NOT NULL,
+              t_mono_us INTEGER NOT NULL,
+              x INTEGER,
+              y INTEGER
+            );
+            """
+        )
+        conn.execute("INSERT INTO sessions (session_id, started_at_us, ended_at_us) VALUES (1, ?, ?)", (int(t_us[0]), int(t_us[-1])))
+        rows = [(1, int(t_us[i]), int(t_us[i] - t_us[0]), int(x[i]), int(y[i])) for i in range(len(t_us))]
+        conn.executemany("INSERT INTO samples (session_id, t_wall_us, t_mono_us, x, y) VALUES (?, ?, ?, ?, ?)", rows)
+    finally:
+        conn.commit()
+        conn.close()
+
+
+def test_sqlite_day_without_xdf_round_trip(tmp_path):
+    t = np.arange(_unix(0, 40), _unix(1, 20), 1.0)
+    outside = np.array([_unix(0, 0) - 3600.0])
+    db = tmp_path / "iograph_mouse.sqlite"
+    _write_mouse_db(db, np.concatenate([outside, t]), np.concatenate([[0.0], np.arange(len(t), dtype=float) * 2.0]), np.zeros(len(t) + 1))
+    loaded = load_iograph_detail_for_day("2026-10-08", [], sqlite_path=db)
+    assert len(loaded) == len(t)
+    assert float(loaded["t"].min()) >= _unix(0, 0)
+    output = tmp_path / "out"
+    first = compute_binge_day("2026-10-08", [], force=True, output_root=output, sqlite_path=db, interaction_intervals_df=pd.DataFrame())
+    assert first.status == "computed"
+    assert first.n_intervals >= 1
+    second = compute_binge_day("2026-10-08", [], output_root=output, sqlite_path=db, interaction_intervals_df=pd.DataFrame())
+    assert second.skipped is True
+    os.utime(db, (db.stat().st_atime, db.stat().st_mtime + 5))
+    third = compute_binge_day("2026-10-08", [], output_root=output, sqlite_path=db, interaction_intervals_df=pd.DataFrame())
+    assert third.skipped is False
+
+
+def test_xdf_samples_within_5ms_of_sqlite_are_dropped():
+    sqlite_df = pd.DataFrame({"t": [1000.0, 1001.0], "x": [0.0, 1.0], "y": [0.0, 0.0]})
+    xdf_df = pd.DataFrame({"t": [1000.002, 1010.0], "x": [9.0, 8.0], "y": [0.0, 0.0]})
+    merged = merge_iograph_detail_frames(sqlite_df, xdf_df)
+    assert len(merged) == 3
+    assert 9.0 not in set(merged["x"].tolist())
+    assert 8.0 in set(merged["x"].tolist())
+
+
+def test_resolve_explicit_missing_does_not_fall_through(tmp_path, monkeypatch):
+    real = tmp_path / "iograph_mouse.sqlite"
+    real.write_text("", encoding="utf-8")
+    monkeypatch.setenv("PHO_IOGRAPH_SQLITE", str(real))
+    assert resolve_iograph_sqlite_path(tmp_path / "missing.sqlite") is None
+    assert resolve_iograph_sqlite_path(None) == real
 
 
 def test_interaction_focus_during_sleep_round_trip(tmp_path):

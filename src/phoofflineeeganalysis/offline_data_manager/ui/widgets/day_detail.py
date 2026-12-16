@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from PyQt5.QtCore import QPoint, QSize, Qt, pyqtSignal
+from PyQt5.QtCore import QEvent, QItemSelectionModel, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QFontMetrics, QPen
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -16,11 +17,15 @@ from PyQt5.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListView,
     QListWidget,
     QListWidgetItem,
     QMenu,
     QMessageBox,
     QPushButton,
+    QStyle,
+    QStyledItemDelegate,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -38,6 +43,59 @@ def is_behavior_video_record(rec: Optional[Dict[str, Any]]) -> bool:
 
 def is_interaction_record(rec: Optional[Dict[str, Any]]) -> bool:
     return isinstance(rec, dict) and (rec.get("kind") == "events" or str(rec.get("category") or "") == "InteractionEvents")
+
+
+def day_record_chip_labels(record: Dict[str, Any]) -> List[str]:
+    """Short chips painted on a day-detail row (streams, coverage, routine, behavior)."""
+    kind = str(record.get("kind") or "session")
+    chips: List[str] = [str(chip) for chip in (record.get("streams") or [])]
+    if record.get("fif_path"):
+        chips.append("FIF")
+    if record.get("mat_path"):
+        chips.append("MAT")
+    coverage_label = record.get("coverage_label")
+    if kind == "session" and coverage_label:
+        chips.append(str(coverage_label))
+    routine_name = str(record.get("routine_name") or "").strip()
+    if kind == "session" and routine_name:
+        chips.append(f"Routine: {routine_name}")
+    if is_behavior_video_record(record):
+        chips.append(f"Behavior: {record.get('behavior_status') or 'pending'}")
+    if is_interaction_record(record):
+        chips.append(f"Interaction: {record.get('interaction_status') or 'pending'}")
+    binge_n = int(record.get("binge_n_intervals") or 0)
+    if kind == "session" and binge_n > 0:
+        chips.append(f"Binge: {binge_n}")
+    return chips
+
+
+def _record_identity(record: Optional[Dict[str, Any]]) -> str:
+    if not isinstance(record, dict):
+        return ""
+    return str(record.get("path") or record.get("xdf_path") or record.get("video_path") or record.get("filename") or "")
+
+
+def _records_signature(records: Sequence[Dict[str, Any]]) -> Tuple:
+    rows = []
+    for rec in records:
+        rows.append(
+            (
+                rec.get("kind"),
+                rec.get("path"),
+                rec.get("status"),
+                rec.get("filename"),
+                rec.get("coverage_label"),
+                rec.get("behavior_status"),
+                rec.get("interaction_status"),
+                rec.get("duration_sec"),
+                tuple(rec.get("streams") or ()),
+                rec.get("routine_name"),
+                rec.get("binge_n_intervals"),
+            )
+        )
+    ## END for rec in records...
+
+    return tuple(rows)
 
 
 def _ensure_detail_utc_day(day_date: datetime) -> datetime:
@@ -232,6 +290,132 @@ class DayRecordRowWidget(QWidget):
             vbox.addLayout(chip_row)
 
 
+class DayRecordDelegate(QStyledItemDelegate):
+    """Paints day-detail rows without a QWidget per item, so resize does not relayout hundreds of labels."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._font_time = DesignTokens.mono_font(9, bold=True)
+        self._font_badge = DesignTokens.mono_font(8, bold=True)
+        self._font_badge_plain = DesignTokens.mono_font(8)
+        self._font_name = DesignTokens.ui_font(9, bold=True)
+        self._font_name_plain = DesignTokens.ui_font(9)
+        self._font_muted = DesignTokens.mono_font(8)
+        self._font_chip = DesignTokens.mono_font(8)
+        self._text = QColor(DesignTokens.Colors.TEXT_PRIMARY)
+        self._muted = QColor(DesignTokens.Colors.TEXT_SECONDARY)
+        self._chip_bg = QColor(DesignTokens.Colors.CHIP_BG)
+        self._chip_border = QColor(DesignTokens.Colors.CHIP_BORDER)
+        self._chip_text = QColor(DesignTokens.Colors.CHIP_TEXT)
+        self._selected = QColor(DesignTokens.Colors.BG_SELECTED_ROW)
+
+
+    def sizeHint(self, option, index) -> QSize:
+        record = index.data(Qt.UserRole)
+        chips = day_record_chip_labels(record) if isinstance(record, dict) else []
+        return QSize(240, 74 if chips else 52)
+
+
+    def paint(self, painter, option, index) -> None:
+        record = index.data(Qt.UserRole)
+        if not isinstance(record, dict):
+            super().paint(painter, option, index)
+            return
+        painter.save()
+        painter.setClipRect(option.rect)
+        if option.state & QStyle.State_Selected:
+            painter.fillRect(option.rect, self._selected)
+        rect = option.rect.adjusted(8, 4, -8, -4)
+        kind = str(record.get("kind") or "session")
+        rec_dt = record.get("recording_datetime")
+        time_str = format_time_of_day_12h(rec_dt) if isinstance(rec_dt, datetime) else "--:--"
+        if kind == "session":
+            badge_text = str(record.get("status") or "discovered")
+            badge_color = QColor(DesignTokens.session_status_hex(badge_text))
+            badge_font = self._font_badge
+        else:
+            category = str(record.get("category") or kind)
+            label_map = {"Screenshots": "Screenshot", "AudioRecordings": "Audio", "InteractionEvents": "Interaction"}
+            badge_text = label_map.get(category, f"Video:{category}")
+            badge_color = QColor(DesignTokens.modality_hex(category))
+            badge_font = self._font_badge_plain
+
+        painter.setFont(self._font_time)
+        painter.setPen(self._text)
+        painter.drawText(QRect(rect.left(), rect.top(), 78, 18), Qt.AlignVCenter | Qt.AlignLeft, time_str)
+
+        badge_metrics = QFontMetrics(badge_font)
+        badge_w = min(160, badge_metrics.horizontalAdvance(badge_text) + 14)
+        badge_rect = QRectF(float(rect.left() + 82), float(rect.top()), float(badge_w), 18.0)
+        painter.setPen(QPen(badge_color))
+        painter.setBrush(self._chip_bg)
+        painter.drawRoundedRect(badge_rect, 3.0, 3.0)
+        painter.setFont(badge_font)
+        painter.drawText(badge_rect, Qt.AlignCenter, badge_text)
+
+        dur = record.get("duration_sec")
+        if dur is not None:
+            dur_str = f"{float(dur) / 60.0:.1f} min"
+        elif kind == "screenshot":
+            dur_str = "still"
+        else:
+            dur_str = "dur ?"
+        painter.setFont(self._font_muted)
+        painter.setPen(self._muted)
+        painter.drawText(QRect(rect.left(), rect.top(), rect.width(), 18), Qt.AlignVCenter | Qt.AlignRight, dur_str)
+
+        painter.setFont(self._font_name if kind == "session" else self._font_name_plain)
+        painter.setPen(self._text)
+        fname = str(record.get("filename") or "item")
+        name_width = max(20, rect.width())
+        elided = QFontMetrics(painter.font()).elidedText(fname, Qt.ElideMiddle, name_width)
+        painter.drawText(QRect(rect.left(), rect.top() + 20, rect.width(), 18), Qt.AlignVCenter | Qt.AlignLeft, elided)
+
+        chip_font = self._font_chip
+        chip_metrics = QFontMetrics(chip_font)
+        painter.setFont(chip_font)
+        x = float(rect.left())
+        y = float(rect.top() + 42)
+        right = float(rect.right())
+        for chip_txt in day_record_chip_labels(record):
+            chip_w = float(chip_metrics.horizontalAdvance(chip_txt) + 12)
+            if x + chip_w > right:
+                break
+            chip_rect = QRectF(x, y, chip_w, 16.0)
+            painter.setPen(QPen(self._chip_border))
+            painter.setBrush(self._chip_bg)
+            painter.drawRoundedRect(chip_rect, 3.0, 3.0)
+            painter.setPen(self._chip_text)
+            painter.drawText(chip_rect, Qt.AlignCenter, chip_txt)
+            x += chip_w + 4.0
+        ## END for chip_txt in day_record_chip_labels(record)...
+
+        painter.restore()
+
+
+    def helpEvent(self, event, view, option, index) -> bool:
+        if event is not None and event.type() == QEvent.ToolTip:
+            record = index.data(Qt.UserRole)
+            tip = ""
+            if isinstance(record, dict):
+                tip = str(record.get("path") or record.get("filename") or "")
+                missing = list(record.get("missing_computations") or [])
+                stale = list(record.get("stale_computations") or [])
+                extra = []
+                if missing:
+                    extra.append("missing: " + ", ".join(str(item) for item in missing))
+                if stale:
+                    extra.append("stale: " + ", ".join(str(item) for item in stale))
+                if extra:
+                    tip = tip + "\n" + "; ".join(extra)
+            if tip:
+                QToolTip.showText(event.globalPos(), tip, view)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().helpEvent(event, view, option, index)
+
+
 class DayDetailPanel(QFrame):
     """Right-hand inspector (~360px) listing selected-day recordings with tab filters, Compute, and Timeline CTA."""
 
@@ -264,6 +448,7 @@ class DayDetailPanel(QFrame):
         self._active_tab: str = "all"
         self._job_running: bool = False
         self._allow_compute_enqueue: bool = False
+        self._visible_signature: Optional[Tuple] = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(DesignTokens.Spacing.LG, DesignTokens.Spacing.LG, DesignTokens.Spacing.LG, DesignTokens.Spacing.LG)
@@ -296,6 +481,11 @@ class DayDetailPanel(QFrame):
         self.records_list = QListWidget(self)
         self.records_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.records_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.records_list.setLayoutMode(QListView.Batched)
+        self.records_list.setBatchSize(24)
+        self.records_list.setItemDelegate(DayRecordDelegate(self.records_list))
+        self.records_list.setUniformItemSizes(False)
+        self.records_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.records_list.customContextMenuRequested.connect(self._on_context_menu)
         self.records_list.currentItemChanged.connect(self._on_selection_changed)
         self.records_list.itemSelectionChanged.connect(self._on_item_selection_changed)
@@ -421,18 +611,37 @@ class DayDetailPanel(QFrame):
 
 
     def _rebuild_list(self) -> None:
-        self.records_list.clear()
         visible = self._filtered_records()
-        for record in visible:
-            item = QListWidgetItem(self.records_list)
-            item.setData(Qt.UserRole, record)
-            row_widget = DayRecordRowWidget(record, parent=self.records_list)
-            hint = row_widget.sizeHint()
-            item.setSizeHint(QSize(max(240, hint.width()), max(52, hint.height())))
-            self.records_list.addItem(item)
-            self.records_list.setItemWidget(item, row_widget)
-        ## END for record in visible...
+        signature = _records_signature(visible)
+        if signature == self._visible_signature and self.records_list.count() == len(visible):
+            self._update_action_states()
+            return
+        self._visible_signature = signature
+        selected_keys = {_record_identity(rec) for rec in self.selected_records()}
+        current_key = _record_identity(self.selected_record())
+        self.records_list.setUpdatesEnabled(False)
+        self.records_list.blockSignals(True)
+        try:
+            self.records_list.clear()
+            current_item: Optional[QListWidgetItem] = None
+            for record in visible:
+                item = QListWidgetItem(self.records_list)
+                item.setData(Qt.UserRole, record)
+                chips = day_record_chip_labels(record)
+                item.setSizeHint(QSize(240, 74 if chips else 52))
+                self.records_list.addItem(item)
+                identity = _record_identity(record)
+                if identity and identity in selected_keys:
+                    item.setSelected(True)
+                if identity and identity == current_key:
+                    current_item = item
+            ## END for record in visible...
 
+            if current_item is not None:
+                self.records_list.setCurrentItem(current_item, QItemSelectionModel.NoUpdate)
+        finally:
+            self.records_list.blockSignals(False)
+            self.records_list.setUpdatesEnabled(True)
         self._update_action_states()
 
 

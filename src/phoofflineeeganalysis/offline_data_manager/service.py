@@ -84,11 +84,12 @@ class OfflineDataManagerService:
         return self._media_catalog
 
 
-    def reload(self) -> None:
+    def reload(self, *, refresh_routines: bool = True) -> None:
         """Reset cached catalog handles so subsequent queries re-read current paths."""
         self._session_catalog = None
         self._media_catalog = None
-        self.session_catalog.refresh_routine_labels()
+        if refresh_routines:
+            self.session_catalog.refresh_routine_labels()
 
 
     def stats(self) -> Dict[str, Any]:
@@ -484,46 +485,45 @@ class OfflineDataManagerService:
         return self.session_catalog.computation_coverage(path, expected, required_goals=goals)
 
 
-    def day_records(self, day: datetime, *, modality_filters: Optional[Iterable[str]] = None, include_duplicates: bool = False) -> List[Dict[str, Any]]:
+    def day_records(self, day: datetime, *, modality_filters: Optional[Iterable[str]] = None, include_duplicates: bool = False, include_coverage: bool = True, include_media_results: bool = True, calendar_frames: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """Return chronologically sorted normalized session + media dicts for *day* (UTC calendar date)."""
-        return self.records_for_days([day], modality_filters=modality_filters, include_duplicates=include_duplicates)
+        return self.records_for_days([day], modality_filters=modality_filters, include_duplicates=include_duplicates, include_coverage=include_coverage, include_media_results=include_media_results, calendar_frames=calendar_frames)
 
 
-    def records_for_days(self, days: Sequence[datetime], *, modality_filters: Optional[Iterable[str]] = None, include_duplicates: bool = False) -> List[Dict[str, Any]]:
+    def records_for_days(self, days: Sequence[datetime], *, modality_filters: Optional[Iterable[str]] = None, include_duplicates: bool = False, include_coverage: bool = True, include_media_results: bool = True, calendar_frames: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """Return chronologically sorted session + media dicts for one or more UTC calendar days."""
         target_days = {_ensure_utc_day(d) for d in days if isinstance(d, datetime)}
         if not target_days:
             return []
-        cal = self.calendar_payload(modality_filters=modality_filters, include_duplicates=include_duplicates, build_datasource=False)
+        if calendar_frames is None:
+            cal = self.calendar_payload(modality_filters=modality_filters, include_duplicates=include_duplicates, build_datasource=False)
+        else:
+            cal = calendar_frames
         sessions_df: pd.DataFrame = cal["sessions_df"]
         media_df: pd.DataFrame = cal["media_df"]
 
-        from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_goals, recipe_from_process_defaults
+        n_required = 0
+        if include_coverage:
+            from phoofflineeeganalysis.offline_data_manager.computation_recipe import effective_goals, recipe_from_process_defaults
 
-        recipe = recipe_from_process_defaults(self.paths.process_defaults)
-        n_required = len(effective_goals(recipe))
+            n_required = len(effective_goals(recipe_from_process_defaults(self.paths.process_defaults)))
 
-        def _day_in_selection(v) -> bool:
-            if pd.isna(v):
-                return False
-            try:
-                return _ensure_utc_day(v.to_pydatetime() if hasattr(v, "to_pydatetime") else v) in target_days
-            except Exception:
-                return False
-
+        target_keys = {day.strftime("%Y-%m-%d") for day in target_days}
         records: List[Dict[str, Any]] = []
         binge_by_day: Dict[str, Tuple[int, float]] = {}
         try:
-            binge_df = self.binge_calendar_dataframe()
-            if len(binge_df):
+            binge_df = cal.get("binge_df") if "binge_df" in cal else None
+            if binge_df is None:
+                binge_df = self.binge_calendar_dataframe()
+            if binge_df is not None and len(binge_df):
                 for brow in binge_df.itertuples():
                     binge_by_day[str(getattr(brow, "day", ""))[:10]] = (int(getattr(brow, "n_intervals", 0) or 0), float(getattr(brow, "n_minutes", 0) or 0))
                 ## END for brow in binge_df.itertuples()...
         except Exception:
             binge_by_day = {}
         if len(sessions_df) > 0 and "recording_day_date" in sessions_df.columns:
-            s_days = pd.to_datetime(sessions_df["recording_day_date"], utc=True, errors="coerce")
-            s_mask = s_days.map(_day_in_selection)
+            s_keys = pd.to_datetime(sessions_df["recording_day_date"], utc=True, errors="coerce").dt.strftime("%Y-%m-%d")
+            s_mask = s_keys.isin(target_keys)
             for row in sessions_df.loc[s_mask].itertuples():
                 rec_dt = getattr(row, "recording_datetime", None)
                 if isinstance(rec_dt, pd.Timestamp):
@@ -537,7 +537,7 @@ class OfflineDataManagerService:
                 else:
                     fname = stored_fname or "session.xdf"
                 coverage: Dict[str, Any] = {}
-                if xdf_p:
+                if include_coverage and xdf_p:
                     try:
                         coverage = self.session_computation_coverage(xdf_p)
                     except Exception:
@@ -567,9 +567,9 @@ class OfflineDataManagerService:
                         "routine_id": _clean_optional_str(getattr(row, "routine_id", None)),
                         "routine_name": _clean_optional_str(getattr(row, "routine_name", None)),
                         "computation_coverage": coverage,
-                        "coverage_label": coverage.get("coverage_label") or f"0/{n_required}",
-                        "missing_computations": list(coverage.get("missing") or []),
-                        "stale_computations": list(coverage.get("stale") or []),
+                        "coverage_label": (coverage.get("coverage_label") or f"0/{n_required}") if include_coverage else None,
+                        "missing_computations": list(coverage.get("missing") or []) if include_coverage else [],
+                        "stale_computations": list(coverage.get("stale") or []) if include_coverage else [],
                         "binge_n_intervals": int(binge_by_day.get(day_key, (0, 0.0))[0]),
                         "binge_n_minutes": float(binge_by_day.get(day_key, (0, 0.0))[1]),
                     }
@@ -577,10 +577,10 @@ class OfflineDataManagerService:
             ## END for row in sessions_df.loc[s_mask].itertuples()...
 
         if len(media_df) > 0 and "recording_day_date" in media_df.columns:
-            m_days = pd.to_datetime(media_df["recording_day_date"], utc=True, errors="coerce")
-            m_mask = m_days.map(_day_in_selection)
-            behavior_by_path = self.behavior_status()
-            interaction_by_path = self.interaction_status()
+            m_keys = pd.to_datetime(media_df["recording_day_date"], utc=True, errors="coerce").dt.strftime("%Y-%m-%d")
+            m_mask = m_keys.isin(target_keys)
+            behavior_by_path = self.behavior_status() if include_media_results else {}
+            interaction_by_path = self.interaction_status() if include_media_results else {}
             for row in media_df.loc[m_mask].itertuples():
                 rec_dt = getattr(row, "recording_datetime", None)
                 if isinstance(rec_dt, pd.Timestamp):
@@ -589,6 +589,12 @@ class OfflineDataManagerService:
                 v_path = _clean_optional_str(getattr(row, "video_path", None))
                 fname = _clean_optional_str(getattr(row, "filename", None)) or (Path(v_path).name if v_path else "media")
                 mkind = _clean_optional_str(getattr(row, "media_kind", None)) or media_kind_for_category(cat, Path(fname).suffix)
+                resolved_key = None
+                if include_media_results and v_path:
+                    try:
+                        resolved_key = str(Path(v_path).resolve())
+                    except OSError:
+                        resolved_key = str(v_path)
                 records.append(
                     {
                         "kind": mkind,
@@ -600,8 +606,8 @@ class OfflineDataManagerService:
                         "recording_datetime": rec_dt if isinstance(rec_dt, datetime) else None,
                         "source_root": _clean_optional_str(getattr(row, "source_root", None)),
                         "consolidated_path": _clean_optional_str(getattr(row, "consolidated_path", None)),
-                        "behavior_status": (behavior_by_path.get(str(Path(v_path).resolve())) or {}).get("status") if v_path else None,
-                        "interaction_status": (interaction_by_path.get(str(Path(v_path).resolve())) or {}).get("status") if v_path else None,
+                        "behavior_status": (behavior_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
+                        "interaction_status": (interaction_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
                     }
                 )
             ## END for row in media_df.loc[m_mask].itertuples()...
@@ -737,7 +743,7 @@ class OfflineDataManagerService:
 
 
     def compute_binge_days(self, days: Sequence[Any], *, progress: Optional[Callable[..., None]] = None, force: bool = False) -> Dict[str, Any]:
-        """Classify binge epochs for catalog days from IOGraph XDF samples and interaction intervals."""
+        """Classify binge epochs for catalog days from the IOGraph database, XDF samples, and interaction intervals."""
         from phoofflineeeganalysis.behavior_video.timeutils import parse_day
         from phoofflineeeganalysis.binge_epochs.pipeline import compute_binge_day
         from phopybehavioralhelper.bootstrap import ensure_loaded
@@ -754,7 +760,8 @@ class OfflineDataManagerService:
                 paths = sessions.loc[day_keys == key, "xdf_path"].dropna().astype(str).tolist()
             if progress is not None:
                 progress(f"binge {key} ({len(paths)} xdf)")
-            results[key] = compute_binge_day(day_date, paths, force=force)
+            configured_sqlite = self.paths.process_defaults.get("iograph_sqlite_path") or None
+            results[key] = compute_binge_day(day_date, paths, force=force, sqlite_path=configured_sqlite)
         ## END for day in days...
         return results
 

@@ -50,3 +50,4 @@ output/behavior_video/
 .change-clusters/
 **/sessions.sqlite
 **/video_catalog.sqlite
+**/output/binge_epochs/

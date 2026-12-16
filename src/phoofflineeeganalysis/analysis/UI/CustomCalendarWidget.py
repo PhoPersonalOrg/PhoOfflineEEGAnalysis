@@ -22,7 +22,7 @@ from typing import Optional, Sequence, Union
 import pandas as pd
 from attrs import define, field
 from PyQt5.QtCore import QDate, QDateTime, QPoint, QRectF, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QPalette
+from PyQt5.QtGui import QColor, QFont, QPalette
 from PyQt5.QtWidgets import (
     QApplication,
     QCalendarWidget,
@@ -92,6 +92,22 @@ def _normalize_video_df(video_infos_df: Optional[pd.DataFrame]) -> pd.DataFrame:
     return vdf
 
 
+def _frames_by_utc_day(df: pd.DataFrame) -> dict:
+    """Index rows by UTC ``YYYY-MM-DD`` so calendar paints do not rescan the full frame."""
+    if df is None or len(df) == 0 or "recording_day_date" not in df.columns:
+        return {}
+    keys = pd.to_datetime(df["recording_day_date"], utc=True, errors="coerce").dt.strftime("%Y-%m-%d")
+    valid = keys.notna()
+    if not bool(valid.any()):
+        return {}
+    grouped: dict = {}
+    for key, part in df.loc[valid].groupby(keys.loc[valid], sort=False):
+        grouped[str(key)] = part
+    ## END for key, part in df.loc[valid].groupby(keys.loc[valid], sort=False)...
+
+    return grouped
+
+
 @define(slots=False)
 class CalendarDatasource:
     """Calendar data adapter over a session DataFrame and optional video DataFrame.
@@ -155,9 +171,28 @@ class CalendarDatasource:
                     self.binge_by_day[key] = int(getattr(row, "n_intervals", 0) or 0)
             ## END for row in binge.itertuples()...
 
+        self._rebuild_day_index()
+
+
+    def _rebuild_day_index(self) -> None:
+        self._eeg_by_day = _frames_by_utc_day(self.eeg_only_stream_infos_df)
+        self._video_by_day = _frames_by_utc_day(self.video_calendar_df)
+        self._empty_eeg = self.eeg_only_stream_infos_df.iloc[0:0]
+        self._empty_video = self.video_calendar_df.iloc[0:0]
+
+
+    def sessions_frame_for_key(self, day_key: str) -> pd.DataFrame:
+        return self._eeg_by_day.get(day_key, self._empty_eeg)
+
+
+    def videos_frame_for_key(self, day_key: str) -> pd.DataFrame:
+        return self._video_by_day.get(day_key, self._empty_video)
+
+
     def set_video_dataframe(self, video_infos_df: Optional[pd.DataFrame]) -> None:
         self.video_infos_df = video_infos_df
         self.video_calendar_df = _normalize_video_df(video_infos_df)
+        self._rebuild_day_index()
 
     @property
     def records_per_day_date(self):
@@ -167,19 +202,15 @@ class CalendarDatasource:
 
     def get_records_for_day(self, day_date: datetime) -> pd.DataFrame:
         day_date = _ensure_utc_day(day_date)
-        if "recording_day_date" not in self.eeg_only_stream_infos_df.columns:
-            return self.eeg_only_stream_infos_df.iloc[0:0]
-        day_series = pd.to_datetime(self.eeg_only_stream_infos_df["recording_day_date"], utc=True, errors="coerce")
-        mask = day_series.map(lambda v: _ensure_utc_day(v.to_pydatetime()) == day_date if pd.notna(v) else False)
-        return self.eeg_only_stream_infos_df.loc[mask]
+        if not hasattr(self, "_eeg_by_day"):
+            self._rebuild_day_index()
+        return self.sessions_frame_for_key(day_date.strftime("%Y-%m-%d"))
 
     def get_videos_for_day(self, day_date: datetime) -> pd.DataFrame:
         day_date = _ensure_utc_day(day_date)
-        if len(self.video_calendar_df) == 0 or "recording_day_date" not in self.video_calendar_df.columns:
-            return self.video_calendar_df.iloc[0:0]
-        day_series = pd.to_datetime(self.video_calendar_df["recording_day_date"], utc=True, errors="coerce")
-        mask = day_series.map(lambda v: _ensure_utc_day(v.to_pydatetime()) == day_date if pd.notna(v) else False)
-        return self.video_calendar_df.loc[mask]
+        if not hasattr(self, "_video_by_day"):
+            self._rebuild_day_index()
+        return self.videos_frame_for_key(day_date.strftime("%Y-%m-%d"))
 
 
     def binge_count_for_day(self, day_date: datetime) -> int:
@@ -198,6 +229,9 @@ class CustomDataDisplayingCalendar(QCalendarWidget):
         self._show_video_overlay = bool(show_video_overlay)
         self.color = QColor(self.palette().color(QPalette.Highlight))
         self.color.setAlpha(64)
+        self._binge_font = QFont()
+        self._binge_font.setPointSize(7)
+        self._binge_font.setBold(True)
         self.selectionChanged.connect(self._on_selection_changed)
 
     @property
@@ -232,14 +266,20 @@ class CustomDataDisplayingCalendar(QCalendarWidget):
 
     def paintCell(self, painter, rect, date):
         QCalendarWidget.paintCell(self, painter, rect, date)
-        if self.datasource is None:
+        datasource = self.datasource
+        if datasource is None:
             return
 
-        converted_date = QDateTime(date).toPyDateTime().replace(tzinfo=timezone.utc)
-        found_df: pd.DataFrame = self.datasource.get_records_for_day(converted_date)
-        videos_df: pd.DataFrame = self.datasource.get_videos_for_day(converted_date) if self._show_video_overlay else pd.DataFrame()
+        day_key = f"{date.year():04d}-{date.month():02d}-{date.day():02d}"
+        if not hasattr(datasource, "_eeg_by_day"):
+            datasource._rebuild_day_index()
+        found_df = datasource.sessions_frame_for_key(day_key)
+        videos_df = datasource.videos_frame_for_key(day_key) if self._show_video_overlay else datasource._empty_video
+        has_videos = videos_df is not None and len(videos_df) > 0
+        binge_n = int(datasource.binge_by_day.get(day_key, 0) or 0)
+        if (found_df is None or len(found_df) == 0) and not has_videos and binge_n <= 0:
+            return
 
-        has_videos = (videos_df is not None) and (len(videos_df) > 0)
         if found_df is not None and len(found_df) > 0:
             desired_width = rect.width() * (0.76 if has_videos else 0.90)
             for a_row in found_df.itertuples():
@@ -273,16 +313,11 @@ class CustomDataDisplayingCalendar(QCalendarWidget):
                 painter.fillRect(v_rect, fill)
             ## END for v_row in videos_df.itertuples()....
 
-        binge_n = self.datasource.binge_count_for_day(converted_date)
         if binge_n > 0:
-            from PyQt5.QtGui import QFont
             badge = QRectF(float(rect.right()) - 36.0, float(rect.top()) + 2.0, 34.0, 14.0)
             painter.fillRect(badge, QColor(196, 48, 92, 220))
             painter.setPen(QColor(255, 255, 255))
-            font = QFont()
-            font.setPointSize(7)
-            font.setBold(True)
-            painter.setFont(font)
+            painter.setFont(self._binge_font)
             painter.drawText(badge, Qt.AlignCenter, f"Binge {binge_n}")
 
 

@@ -161,19 +161,26 @@ class DesignTokens:
 
 
     @classmethod
-    def app_stylesheet(cls) -> str:
+    def app_stylesheet(cls, *, restyle_every_widget: bool = True) -> str:
         c = cls.Colors
         r = cls.Radii
-        return f"""
-        QMainWindow, QDialog {{
-            background-color: {c.BG_APP};
-            color: {c.TEXT_PRIMARY};
-        }}
+        # A universal QWidget rule forces Qt to restyle every calendar cell and day-row
+        # child on each resize step, which stalls the window while dragging.
+        universal = ""
+        if restyle_every_widget:
+            universal = f"""
         QWidget {{
             color: {c.TEXT_PRIMARY};
             font-family: "Segoe UI", "Inter", sans-serif;
             font-size: 10pt;
         }}
+        """
+        return f"""
+        QMainWindow, QDialog {{
+            background-color: {c.BG_APP};
+            color: {c.TEXT_PRIMARY};
+        }}
+        {universal}
         QFrame#LeftRailPanel, QFrame#MonthCalendarPanel, QFrame#DayDetailPanel, QFrame#JobLogPanel {{
             background-color: {c.BG_PANEL};
             border: 1px solid {c.BORDER_SUBTLE};
@@ -343,9 +350,6 @@ class DesignTokens:
         QProgressBar::chunk {{
             background-color: {c.ACCENT_PRIMARY};
             border-radius: 3px;
-        }}
-        QCalendarWidget QWidget {{
-            alternate-background-color: {c.BG_PANEL_ALT};
         }}
         QCalendarWidget QAbstractItemView:enabled {{
             background-color: {c.BG_INPUT};

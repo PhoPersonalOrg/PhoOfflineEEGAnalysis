@@ -469,8 +469,14 @@ class MediaCatalog:
 
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=60.0, check_same_thread=False)
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.DatabaseError:
+            pass
         return conn
 
 
@@ -673,6 +679,8 @@ class MediaCatalog:
                     )
                     upserted += 1
                     by_kind["video"] += 1
+                    if upserted % 25 == 0:
+                        time.sleep(0)
                 ## END for _, row in df.iterrows()...
 
                 continue
@@ -707,6 +715,8 @@ class MediaCatalog:
                     )
                     upserted += 1
                     by_kind["events"] += 1
+                    if upserted % 25 == 0:
+                        time.sleep(0)
                 ## END for path in _iter_non_video_files(...)...
 
                 continue
@@ -763,6 +773,8 @@ class MediaCatalog:
                 )
                 upserted += 1
                 by_kind[kind] = by_kind.get(kind, 0) + 1
+                if upserted % 25 == 0:
+                    time.sleep(0)
             ## END for path in _iter_non_video_files(...)...
         ## END for spec in specs...
 

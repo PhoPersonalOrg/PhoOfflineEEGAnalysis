@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 DEFAULT_TIMEZONE = "America/Los_Angeles"
 SESSION_SUMMARY_FEATURE_SET = "session_summary_v1"
+LATERALIZATION_FEATURE_SET = "lateralization_v1"
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,7 @@ class CrossSessionAnalysis:
 __all__ = [
     "DEFAULT_TIMEZONE",
     "SESSION_SUMMARY_FEATURE_SET",
+    "LATERALIZATION_FEATURE_SET",
     "CohortSpec",
     "SessionRef",
     "CohortResult",
