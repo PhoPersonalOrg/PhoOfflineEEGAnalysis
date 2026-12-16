@@ -4,19 +4,19 @@ overview: Add an on-demand job queue to pho-behavioral-mcp that runs live buffer
 todos:
   - id: pipeline-result-json
     content: Add --result-json and per-step artifact entries to run_batch_pipeline.py
-    status: in_progress
+    status: completed
   - id: catalog-worker
     content: Add computation_catalog.sqlite, single worker, enqueue/cancel/reuse, and ComputationsConfig
-    status: pending
+    status: completed
   - id: pipeline-subprocess
     content: Allowlisted uv subprocess for the full batch, with preflight for transcript steps and explicit windows
-    status: pending
+    status: completed
   - id: live-jobs
     content: On-demand live analyses (spectrogram, manifold, mental states, heart rate, jaw clench, cognitive spectral) saved under state_dir
-    status: pending
+    status: completed
   - id: mcp-tools-docs
     content: Register computations tools, update AGENTS.md/README/check, and add queue plus live tests
-    status: pending
+    status: completed
 isProject: false
 ---
 

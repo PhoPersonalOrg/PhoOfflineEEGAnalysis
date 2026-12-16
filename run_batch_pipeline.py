@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import json
 import os
 import shutil
 import sqlite3
@@ -93,6 +94,41 @@ def run_subprocess(cmd: Sequence[str], *, cwd: Path) -> int:
 	env.pop("TRANSCRIPT_ARCHIVE_DB", None)  # the pipeline exports the archive once, in transcripts-db
 	print(f"$ {' '.join(str(c) for c in cmd)}  (cwd={cwd})", flush=True)
 	return subprocess.run([str(c) for c in cmd], cwd=str(cwd), env=env).returncode
+
+
+def artifact_record(domain: str, analysis_id: str, target_key: str, kind: str, path: Any = None, summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+	"""Small catalog row for a step result. Paths and counts only — no parquet, NPZ, or pickle bodies."""
+	return {"domain": domain, "analysis_id": analysis_id, "target_key": str(target_key), "kind": kind, "path": "" if path is None else str(path), "summary": dict(summary or {})}
+
+
+def write_result_json(path: Path, summary: List[Dict[str, Any]]) -> None:
+	"""Write the step summary list. Called on success and on failure."""
+	dest = Path(path)
+	dest.parent.mkdir(parents=True, exist_ok=True)
+	dest.write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
+
+
+def emit_result_json(args: argparse.Namespace, summary: List[Dict[str, Any]]) -> None:
+	raw = getattr(args, "result_json", None)
+	if raw:
+		write_result_json(Path(raw), summary)
+
+
+def _plain_numbers(value: Any) -> Dict[str, Any]:
+	"""Keep int/float/str leaves so a step summary stays JSON-small."""
+	if not isinstance(value, dict):
+		return {}
+	out: Dict[str, Any] = {}
+	for key, item in value.items():
+		if isinstance(item, (int, float, str, bool)) or item is None:
+			out[str(key)] = item
+		elif isinstance(item, dict):
+			nested = _plain_numbers(item)
+			if nested:
+				out[str(key)] = nested
+	## END for key, item in value.items()...
+
+	return out
 
 
 def build_status_frame(runner: CohortRunner, *, start_local: date, end_local: date, timezone_name: str, min_size_mb: float, retry_failed: bool) -> pd.DataFrame:
@@ -180,12 +216,14 @@ def print_status(status: pd.DataFrame, *, verbose: bool) -> None:
 
 def step_discover(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	n = runner.service.discover_sessions(enrich_streams=bool(args.enrich_streams), progress=_progress)
-	return {"upserted": n}
+	return {"upserted": n, "artifacts": [artifact_record("eeg", "discover", "", "db", runner.catalog.db_path, {"upserted": int(n)})]}
 
 
 def step_media(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	res = runner.service.ingest_media(force_rebuild=bool(args.force), progress=_progress)
-	return {k: v for k, v in dict(res).items() if isinstance(v, (int, float, str))}
+	info = {k: v for k, v in dict(res).items() if isinstance(v, (int, float, str))}
+	info["artifacts"] = [artifact_record("media", "media", "", "db", runner.service.media_catalog.db_path, _plain_numbers(res if isinstance(res, dict) else {}))]
+	return info
 
 
 def step_transcribe(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
@@ -201,7 +239,7 @@ def step_transcribe(runner: CohortRunner, args: argparse.Namespace) -> Dict[str,
 	failed = [k for k, v in codes.items() if v != 0]
 	if failed:
 		raise RuntimeError(f"transcription failed for formats {failed} (exit codes {codes})")
-	return {"formats": list(codes)}
+	return {"formats": list(codes), "artifacts": [artifact_record("transcripts", "transcribe", fmt_id, "log", "", {"exit_code": int(code)}) for fmt_id, code in codes.items()]}
 
 
 def step_transcripts_lsl(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
@@ -229,7 +267,7 @@ def step_transcripts_lsl(runner: CohortRunner, args: argparse.Namespace) -> Dict
 	## END for rec_dir in args.transcript_recordings_dir...
 
 	print(f"Synced {n_copied} LSL transcript stream(s) into {lsl_dest.as_posix()}")
-	return {"copied": n_copied, "dest": lsl_dest.as_posix()}
+	return {"copied": n_copied, "dest": lsl_dest.as_posix(), "artifacts": [artifact_record("transcripts", "transcripts-lsl", "", "dir", lsl_dest, {"copied": int(n_copied)})]}
 
 
 def step_transcripts_db(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
@@ -268,13 +306,15 @@ def step_transcripts_db(runner: CohortRunner, args: argparse.Namespace) -> Dict[
 	with sqlite3.connect(str(db)) as conn:
 		counts = {t: int(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]) for t in ("recordings", "segments", "words")}
 	print(f"Transcript archive {db.as_posix()}: {counts['recordings']} recordings, {counts['segments']} segments, {counts['words']} words ({db.stat().st_size / 1e6:.0f} MB)")
-	return {"db": db.as_posix(), **counts}
+	info = {"db": db.as_posix(), **counts}
+	info["artifacts"] = [artifact_record("transcripts", "transcripts-db", "", "db", db, dict(counts))]
+	return info
 
 
 def step_backfill(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	n = runner.backfill_summaries(only_changed=not bool(args.force))
 	print(f"Backfilled {n} summary row(s) from {len(runner.summary_csvs())} CSV(s) into {runner.feature_store.db_path.as_posix()}")
-	return {"rows": n}
+	return {"rows": n, "artifacts": [artifact_record("eeg", "session_summary_v1", "", "db", runner.feature_store.db_path, {"rows": int(n)})]}
 
 
 def _eligible_paths_missing_recipe_goals(runner: CohortRunner, status: pd.DataFrame, args: argparse.Namespace) -> List[Path]:
@@ -344,7 +384,7 @@ def step_compute(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, An
 			print(f"  {SessionCatalog.display_filename_for_xdf_path(p)}  {p}")
 		## END for p in need...
 
-		return {"n_need": len(need), "dry_run": bool(args.dry_run)}
+		return {"n_need": len(need), "dry_run": bool(args.dry_run), "artifacts": [artifact_record("eeg", "compute", f"{start_local}..{end_local}", "status", "", {"n_need": len(need), "dry_run": bool(args.dry_run)})]}
 
 	stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
 	summary_dir = runner.outputs_root / "session_summaries"
@@ -383,7 +423,11 @@ def step_compute(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, An
 	## END for start in range(0, len(need), chunk_size)...
 
 	print(f"\nComputed {len(need)} session(s) in {time.time() - t0:.0f}s: {len(summary_rows)} summary row(s), {n_npz} NPZ(s)" + (f"; summaries CSV: {summary_csv.as_posix()}" if summary_rows else ""))
-	return {"n_computed": len(need), "n_summary": len(summary_rows), "n_npz": n_npz}
+	artifacts = [artifact_record("eeg", "session_summary_v1", "", "db", runner.feature_store.db_path, {"n_summary": len(summary_rows), "n_computed": len(need), "n_npz": n_npz})]
+	if summary_rows:
+		artifacts.append(artifact_record("eeg", "session_summary_v1", "", "csv", summary_csv, {"n_summary": len(summary_rows)}))
+	artifacts.append(artifact_record("eeg", "spectrogram", "", "dir", runner.outputs_root, {"n_npz": n_npz}))
+	return {"n_computed": len(need), "n_summary": len(summary_rows), "n_npz": n_npz, "artifacts": artifacts}
 
 
 def step_binge(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
@@ -393,31 +437,40 @@ def step_binge(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]
 	ensure_loaded()
 	start_local, end_local = resolve_window(args)
 	results = runner.service.compute_binge_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
+	artifacts: List[Dict[str, Any]] = []
 	for day, result in results.items():
 		print(f"  {day}: status={result.status} intervals={result.n_intervals} minutes={result.n_minutes:.0f} skipped={result.skipped}")
+		manifest = Path(result.day_dir).joinpath("manifest.json") if result.day_dir else ""
+		artifacts.append(artifact_record("binge", "binge", str(day), "manifest", manifest, {"status": result.status, "n_intervals": int(result.n_intervals), "n_minutes": float(result.n_minutes), "skipped": bool(result.skipped)}))
 	## END for day, result in results.items()...
-	return {"n_days": len(results)}
+	return {"n_days": len(results), "artifacts": artifacts}
 
 
 def step_behavior(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	start_local, end_local = resolve_window(args)
 	res = runner.service.compute_behavior_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
 	days = res.get("days", {}) if isinstance(res, dict) else {}
+	artifacts: List[Dict[str, Any]] = []
 	for day, r in days.items():
 		print(f"  {day}: status={r.status} videos={r.n_videos} intervals={len(r.intervals)}")
+		manifest = Path(r.day_dir).joinpath("manifest.json") if getattr(r, "day_dir", None) else ""
+		artifacts.append(artifact_record("behavior", "behavior_video", str(day), "manifest", manifest, {"status": r.status, "n_videos": int(r.n_videos), "n_intervals": int(len(r.intervals))}))
 	## END for day, r in days.items()...
 
-	return {"n_days": len(days)}
+	return {"n_days": len(days), "artifacts": artifacts}
 
 
 def step_interaction(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	start_local, end_local = resolve_window(args)
 	res = runner.service.compute_interaction_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
+	artifacts: List[Dict[str, Any]] = []
 	for day, r in (res or {}).items():
 		print(f"  {day}: status={r.status} logs={r.n_logs} intervals={len(r.intervals)}")
+		manifest = Path(r.day_dir).joinpath("manifest.json") if getattr(r, "day_dir", None) else ""
+		artifacts.append(artifact_record("interaction", "interaction", str(day), "manifest", manifest, {"status": r.status, "n_logs": int(r.n_logs), "n_events": int(r.n_events), "n_intervals": int(len(r.intervals))}))
 	## END for day, r in (res or {}).items()...
 
-	return {"n_days": len(res or {})}
+	return {"n_days": len(res or {}), "artifacts": artifacts}
 
 
 def step_screen(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
@@ -425,11 +478,16 @@ def step_screen(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any
 
 	start_local, end_local = resolve_window(args)
 	out = run_screen_analyses(runner.service.media_catalog, days=window_days(start_local, end_local), use_cache=not bool(args.force))
+	cache_root = Path(runner.service.media_catalog.db_path).parent / "screen_recording_cache"
+	artifacts: List[Dict[str, Any]] = []
 	for (a_day, a_monitor) in sorted(out.keys()):
-		print(f"  {a_day} monitor={a_monitor}: outputs={sorted(out[(a_day, a_monitor)].keys())}")
+		results = out[(a_day, a_monitor)]
+		nodes = sorted(str(k) for k in results.keys()) if isinstance(results, dict) else []
+		print(f"  {a_day} monitor={a_monitor}: outputs={nodes}")
+		artifacts.append(artifact_record("screen", "screen_recording", f"{a_day}|mon{int(a_monitor)}", "cache", cache_root, {"nodes": nodes, "monitor": int(a_monitor)}))
 	## END for (a_day, a_monitor) in sorted(out.keys())...
 
-	return {"n_groups": len(out)}
+	return {"n_groups": len(out), "cache_root": cache_root.as_posix(), "artifacts": artifacts}
 
 
 def step_run(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
@@ -437,6 +495,8 @@ def step_run(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	start_local, end_local = resolve_window(args)
 	analysis_ids = list(args.analysis) if args.analysis else registered_analysis_ids()
 	results: Dict[str, Any] = {}
+	artifacts: List[Dict[str, Any]] = []
+	window_key = f"{start_local}..{end_local}"
 	for analysis_id in analysis_ids:
 		print(f"\n=== {analysis_id} ({start_local}..{end_local}) ===", flush=True)
 		out = runner.ensure_and_run(analysis_id, params={"timezone": args.timezone, "start_local": start_local, "end_local": end_local}, export_pngs=not args.no_pngs, export_html=not args.no_html, refresh_viz=bool(args.refresh_viz), chunk_size=int(args.chunk_size), progress=_progress)
@@ -444,14 +504,17 @@ def step_run(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 		print(f"  output: {Path(out['output_dir']).as_posix()}")
 		if out.get("html_path"):
 			print(f"  report: {Path(out['html_path']).as_posix()}")
+		table_counts: Dict[str, int] = {}
 		for name, df in (out["result"].tables or {}).items():
 			print(f"  table {name}: {len(df)} row(s)")
+			table_counts[str(name)] = int(len(df))
 		## END for name, df in (out["result"].tables or {}).items()...
 
 		results[analysis_id] = {"n_sessions": out["n_sessions"], "from_cache": out["from_cache"], "output_dir": str(out["output_dir"])}
+		artifacts.append(artifact_record("cross_session", analysis_id, window_key, "dir", out["output_dir"], {"n_sessions": out["n_sessions"], "from_cache": out["from_cache"], "tables": table_counts}))
 	## END for analysis_id in analysis_ids...
 
-	return results
+	return {"analyses": results, "artifacts": artifacts}
 
 
 STEP_FUNCS: Dict[str, Callable[[CohortRunner, argparse.Namespace], Dict[str, Any]]] = {
@@ -507,6 +570,7 @@ def build_parser() -> argparse.ArgumentParser:
 	tr.add_argument("--transcribe-format", action="append", default=[], help="Recording format id to batch-transcribe (repeatable)")
 	tr.add_argument("--transcript-recordings-dir", action="append", default=[], help="Recordings dir whose transcriptions/ go to LSL (repeatable)")
 	common.add_argument("--verbose", "-v", action="store_true", help="More detail (status: list sessions needing compute)")
+	common.add_argument("--result-json", default=None, help="Write the step summary list as JSON to this path (also on failure)")
 
 	parser = argparse.ArgumentParser(description="Master batch pipeline for EEG sessions, media, transcripts and cross-session analyses", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
 	sub = parser.add_subparsers(dest="cmd", required=True)
@@ -542,23 +606,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 		ensure_default_analyses()
 		print("Steps: " + ", ".join(ALL_STEPS) + f"\n  all default: {','.join(DEFAULT_ALL_STEPS)}")
 		print("\nCross-session analyses:")
+		listed: List[str] = []
 		for aid in registered_analysis_ids():
 			a = get_analysis(aid)
 			print(f"  {aid:<26} v{a.version} viz{a.viz_version}  feature_sets={list(a.requires_feature_sets)} artifacts={list(a.requires_artifacts)} goals={list(a.requires_session_goals)}")
+			listed.append(aid)
 		## END for aid in registered_analysis_ids()...
 
+		emit_result_json(args, [{"step": "list", "ok": True, "seconds": 0.0, "info": {"steps": list(ALL_STEPS), "default_all": list(DEFAULT_ALL_STEPS), "analyses": listed}}])
 		return 0
 
 	if args.cmd == "status":
+		t0 = time.time()
 		start_local, end_local = resolve_window(args)
 		status = build_status_frame(runner, start_local=start_local, end_local=end_local, timezone_name=args.timezone, min_size_mb=args.min_size_mb, retry_failed=bool(args.retry_failed))
 		print(f"Window {start_local}..{end_local} ({args.timezone}); feature store: {runner.feature_store.db_path.as_posix()}\n")
 		print_status(status, verbose=bool(args.verbose))
+		csv_path = outputs_root / "session_summaries" / "_batch_status.csv"
 		if not status.empty:
-			csv_path = outputs_root / "session_summaries" / "_batch_status.csv"
 			csv_path.parent.mkdir(parents=True, exist_ok=True)
 			status.to_csv(csv_path, index=False)
 			print(f"\nWrote {csv_path.as_posix()}")
+		n_need = int(status["needs_compute"].sum()) if not status.empty and "needs_compute" in status.columns else 0
+		emit_result_json(args, [{"step": "status", "ok": True, "seconds": round(time.time() - t0, 1), "info": {"n_sessions": int(len(status)), "n_need": n_need, "artifacts": [artifact_record("eeg", "status", f"{start_local}..{end_local}", "csv", csv_path if not status.empty else "", {"n_sessions": int(len(status)), "n_need": n_need})]}}])
 		return 0
 
 	if args.cmd == "clear-cache":
@@ -570,6 +640,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 				shutil.rmtree(t)
 		## END for t in targets...
 
+		emit_result_json(args, [{"step": "clear-cache", "ok": True, "seconds": 0.0, "info": {"deleted": bool(args.yes), "targets": [t.as_posix() for t in targets]}}])
 		return 0
 
 	if args.cmd == "all":
@@ -578,6 +649,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 		unknown = [s for s in list(wanted) + list(skip) if s not in STEP_FUNCS]
 		if unknown:
 			print(f"Unknown step(s): {unknown}; valid: {ALL_STEPS}", file=sys.stderr)
+			emit_result_json(args, [{"step": "all", "ok": False, "seconds": 0.0, "info": f"Unknown step(s): {unknown}"}])
 			return 2
 		steps = [s for s in ALL_STEPS if s in wanted and s not in skip]
 	else:
@@ -608,6 +680,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 			print(f"  {'OK  ' if s['ok'] else 'FAIL'} {s['step']:<16} {s['seconds']:>8.1f}s  {s['info']}")
 		## END for s in summary...
 
+	emit_result_json(args, summary)
 	return 0 if all(s["ok"] for s in summary) and len(summary) == len(steps) else 1
 
 

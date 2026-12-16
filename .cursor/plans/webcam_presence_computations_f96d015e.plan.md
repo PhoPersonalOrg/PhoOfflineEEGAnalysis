@@ -4,22 +4,22 @@ overview: Move the offline webcam face-presence analyzer out of continuous_video
 todos:
   - id: deps-layout
     content: Add opencv-python/numpy and create webcam_presence package with face detector (confidence, DNN/Haar) plus model fetch script
-    status: pending
+    status: completed
   - id: samples-node
     content: "Implement webcam_face_samples: 1 Hz sampling, per-video DiskComputationCache, small manifest return"
-    status: pending
+    status: completed
   - id: epochs-node
     content: "Implement webcam_person_presence: coverage-aware epochs and enter/leave events with scores, plus registry runner"
-    status: pending
+    status: completed
   - id: cli
     content: Add pho-webcam-presence CLI for folder/file backlogs, cache dir, and optional long-absence report
-    status: pending
+    status: completed
   - id: tests
     content: Port synthetic timeline/cache tests into PhoPyBehavioralHelper
-    status: pending
+    status: completed
   - id: recorder-cleanup
     content: Remove offline analyzer from continuous_video_recorder and point README at the new CLI
-    status: pending
+    status: completed
 isProject: false
 ---
 
