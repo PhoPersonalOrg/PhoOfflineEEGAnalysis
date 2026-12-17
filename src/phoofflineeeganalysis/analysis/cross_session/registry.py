@@ -36,6 +36,7 @@ def registered_analysis_ids() -> List[str]:
 def ensure_default_analyses() -> None:
     """Import built-in analysis modules so they self-register."""
     # Local imports avoid circular deps at package import time.
+    from phoofflineeeganalysis.analysis.cross_session.analyses import head_motion_trends as _hmt  # noqa: F401
     from phoofflineeeganalysis.analysis.cross_session.analyses import lateralization_trends as _lat  # noqa: F401
     from phoofflineeeganalysis.analysis.cross_session.analyses import monday_tuesday_pair as _mtp  # noqa: F401
     from phoofflineeeganalysis.analysis.cross_session.analyses import weekday_linear_trend as _wlt  # noqa: F401
