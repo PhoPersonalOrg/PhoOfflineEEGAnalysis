@@ -140,13 +140,10 @@ def _popen_detached(cmd: List[str], *, cwd: str, env: Dict[str, str], stdout_han
 
     ``DETACHED_PROCESS`` is not combined with ``CREATE_NO_WINDOW``: Windows ignores the latter when the former is set,
     and a console-subsystem ``python.exe`` with redirected stdout still opens an empty console.
+    Do not pass ``SW_HIDE``. Qt uses the process show command for the first ``QWidget.show()``, which would leave the timeline hidden.
     """
     popen_kwargs: Dict[str, Any] = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": stdout_handle, "stderr": subprocess.STDOUT}
     if sys.platform == "win32":
-        startupinfo = subprocess.STARTUPINFO()
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startupinfo.wShowWindow = subprocess.SW_HIDE
-        popen_kwargs["startupinfo"] = startupinfo
         base_flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         try:
             return subprocess.Popen(cmd, creationflags=base_flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **popen_kwargs)
@@ -193,6 +190,7 @@ def _build_clean_child_env(pyphotimeline_root: Optional[Path] = None, python_exe
         ## END for rel in (Path(".venv") / "Scripts", Path(".venv") / "bin")...
 
     env["PATH"] = os.pathsep.join(kept_parts)
+    env["PYTHONUNBUFFERED"] = "1"
     return env
 
 

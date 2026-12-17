@@ -350,6 +350,7 @@ def test_open_sessions_in_timeline_batch_ipc_and_clean_spawn_env(tmp_path: Path,
     assert "--prefer-cached-spectrograms" in cmd_args
     assert "--no-cached-bundles" not in cmd_args
     assert "QT_API" not in child_env
+    assert child_env.get("PYTHONUNBUFFERED") == "1"
     assert popen_calls[0]["stdin"] is subprocess.DEVNULL
     assert popen_calls[0]["stderr"] is subprocess.STDOUT
     assert popen_calls[0]["stdout"] is not None
@@ -359,10 +360,7 @@ def test_open_sessions_in_timeline_batch_ipc_and_clean_spawn_env(tmp_path: Path,
         assert flags & subprocess.CREATE_NO_WINDOW
         assert not (flags & subprocess.DETACHED_PROCESS)
         assert flags & subprocess.CREATE_BREAKAWAY_FROM_JOB
-        startupinfo = popen_calls[0].get("startupinfo")
-        assert startupinfo is not None
-        assert startupinfo.dwFlags & subprocess.STARTF_USESHOWWINDOW
-        assert startupinfo.wShowWindow == subprocess.SW_HIDE
+        assert popen_calls[0].get("startupinfo") is None
     else:
         assert popen_calls[0]["start_new_session"] is True
 
