@@ -1,51 +1,67 @@
 {
 	"folders": [
 		{
+			"name": "PhoOfflineEEGAnalysis",
 			"path": "."
 		},
 		{
+			"name": "pyPhoTimeline",
 			"path": "../pyPhoTimeline"
 		},
 		{
+			"name": "PhoPyMNEHelper",
 			"path": "../PhoPyMNEHelper"
 		},
 		{
+			"name": "PhoPyLSLhelper",
 			"path": "../PhoPyLSLhelper"
 		},
 		{
+			"name": "mne-python",
 			"path": "../mne-python"
 		},
 		{
+			"name": "pyPhoCoreHelpers",
 			"path": "../pyPhoCoreHelpers"
 		},
 		{
+			"name": "NeuroPy",
 			"path": "../NeuroPy"
 		},
 		{
+			"name": "stream_viewer",
 			"path": "../stream_viewer"
 		},
 		{
+			"name": "whisper-timestamped",
 			"path": "../whisper-timestamped"
 		},
 		{
+			"name": "continuous_video_recorder",
 			"path": "../continuous_video_recorder"
 		},
 		{
+			"name": "emotiv-rs-recorder",
 			"path": "../emotiv-rs-recorder"
 		},
 		{
+			"name": "App-LabRecorder",
 			"path": "../App-LabRecorder"
 		},
 		{
+			"name": "PhoLogToLabStreamingLayer",
 			"path": "../PhoLogToLabStreamingLayer"
 		},
 		{
+			"name": "pho-behavioral-mcp",
 			"path": "../pho-behavioral-mcp"
 		},
 		{
+			"name": "PhoPyBehavioralHelper",
 			"path": "../PhoPyBehavioralHelper"
 		},
 		{
+			"name": "IOGraph",
 			"path": "../IOGraph"
 		}
 	],
@@ -133,7 +149,8 @@
 	},
 	"extensions": {
 		"recommendations": [
-			"jkearins.action-buttons-ext"
+			"jkearins.action-buttons-ext",
+			"fabervi.cursor-sync"
 		]
 	}
 }

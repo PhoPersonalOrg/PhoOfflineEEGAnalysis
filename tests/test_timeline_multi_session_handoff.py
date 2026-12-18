@@ -425,3 +425,28 @@ def test_spawn_retries_without_breakaway_when_access_denied(tmp_path: Path, monk
     assert flags_seen[1] & subprocess.CREATE_NO_WINDOW
     assert not (flags_seen[1] & subprocess.DETACHED_PROCESS)
     assert flags_seen[1] & subprocess.CREATE_NEW_PROCESS_GROUP
+
+
+def test_handoff_profile_log_gated_by_env(tmp_path: Path, monkeypatch) -> None:
+    xdf_a = tmp_path / "sess_a.xdf"
+    xdf_b = tmp_path / "sess_b.xdf"
+    xdf_a.write_bytes(b"XDF:")
+    xdf_b.write_bytes(b"XDF:")
+    monkeypatch.setattr(timeline_handoff.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(timeline_handoff, "_LAST_SPAWN_MONOTONIC", 0.0)
+    monkeypatch.setattr(timeline_handoff, "try_send_show_sessions", lambda *a, **kw: (True, True))
+
+    log_path = tmp_path / "pypho_timeline_profile" / "podm_handoff.log"
+    monkeypatch.delenv("PHO_TIMELINE_PROFILE", raising=False)
+    assert timeline_handoff.open_sessions_in_timeline([xdf_a, xdf_b], mode="append", connect_attempts=1) == "ipc"
+    assert not log_path.exists()
+
+    monkeypatch.setenv("PHO_TIMELINE_PROFILE", "1")
+    assert timeline_handoff.open_sessions_in_timeline([xdf_a, xdf_b], mode="replace", connect_attempts=1) == "ipc"
+    assert log_path.exists()
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert "count=2" in lines[0]
+    assert "mode=replace" in lines[0]
+    assert "elapsed_ms=" in lines[0]
+    assert "result=ipc" in lines[0]

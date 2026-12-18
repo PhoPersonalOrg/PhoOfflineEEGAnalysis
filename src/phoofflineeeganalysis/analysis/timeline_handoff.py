@@ -125,6 +125,28 @@ def _timeline_spawn_log_path() -> Path:
     return Path(tempfile.gettempdir()) / "pypho_timeline_offline.log"
 
 
+def _is_profile_env_enabled() -> bool:
+    return str(os.environ.get("PHO_TIMELINE_PROFILE", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _handoff_profile_log_path() -> Path:
+    return Path(tempfile.gettempdir()) / "pypho_timeline_profile" / "podm_handoff.log"
+
+
+def _log_handoff_profile(count: int, mode: str, elapsed_ms: float, result: str) -> None:
+    if not _is_profile_env_enabled():
+        return
+    try:
+        path = _handoff_profile_log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"{stamp} count={count} mode={mode} elapsed_ms={elapsed_ms:.2f} result={result}\n")
+            fh.flush()
+    except OSError:
+        pass
+
+
 def _breakaway_was_rejected(exc: BaseException) -> bool:
     """True when Windows refused ``CREATE_BREAKAWAY_FROM_JOB`` (access denied)."""
     if not isinstance(exc, OSError):
@@ -412,6 +434,7 @@ def open_sessions_in_timeline(sessions: Sequence[Union[str, Path, Dict[str, Any]
 
     Returns a short status string: ``ipc``, ``spawned``, or ``ipc_error``.
     """
+    t0 = time.perf_counter() if _is_profile_env_enabled() else None
     items = normalize_session_handoff_items(sessions)
     if not items:
         raise ValueError("No valid XDF sessions provided")
@@ -426,12 +449,17 @@ def open_sessions_in_timeline(sessions: Sequence[Union[str, Path, Dict[str, Any]
     for attempt in range(eff_attempts):
         connected, ok = try_send_show_sessions(items, mode=mode, server_name=server_name)
         if connected:
-            return "ipc" if ok else "ipc_error"
+            result = "ipc" if ok else "ipc_error"
+            if t0 is not None:
+                _log_handoff_profile(len(items), str(mode or "append").strip().lower(), (time.perf_counter() - t0) * 1000.0, result)
+            return result
         if attempt + 1 < eff_attempts:
             time.sleep(eff_delay)
     ## END for attempt in range(eff_attempts)...
 
     spawn_offline_timeline_sessions(items, mode=mode)
+    if t0 is not None:
+        _log_handoff_profile(len(items), str(mode or "append").strip().lower(), (time.perf_counter() - t0) * 1000.0, "spawned")
     return "spawned"
 
 
