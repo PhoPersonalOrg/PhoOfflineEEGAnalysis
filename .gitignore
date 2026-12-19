@@ -53,3 +53,5 @@ output/behavior_video/
 **/output/binge_epochs/
 output/binge_epochs/binge_days.sqlite
 output/*.log
+output/video_catalog.sqlite-shm
+output/video_catalog.sqlite-wal
