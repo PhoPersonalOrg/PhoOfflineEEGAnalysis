@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QColor, QFont
+from PyQt5.QtGui import QColor, QFont, QPalette
 from PyQt5.QtWidgets import QFormLayout
 
 from phoofflineeeganalysis.offline_data_manager.media_modalities import MODALITY_CATEGORY_HEX, SESSION_STATUS_HEX
@@ -24,9 +24,9 @@ class DesignTokens:
         BORDER_STRONG = "#445466"
         BORDER_FOCUS = "#5B8DEF"
 
-        TEXT_PRIMARY = "#E6EDF3"
-        TEXT_SECONDARY = "#9BA8B5"
-        TEXT_MUTED = "#6E7B88"
+        TEXT_PRIMARY = "#FFFFFF"
+        TEXT_SECONDARY = "#C5D0DA"
+        TEXT_MUTED = "#9BA8B5"
 
         ACCENT_PRIMARY = "#4C82E6"
         ACCENT_PRIMARY_HOVER = "#6092EE"
@@ -170,6 +170,43 @@ class DesignTokens:
 
 
     @classmethod
+    def dark_palette(cls) -> QPalette:
+        """Dark palette with white text so native Qt widgets do not keep macOS black-on-dark defaults."""
+        pal = QPalette()
+        c = cls.Colors
+        window = QColor(c.BG_APP)
+        panel = QColor(c.BG_PANEL)
+        base = QColor(c.BG_INPUT)
+        text = QColor(c.TEXT_PRIMARY)
+        muted = QColor(c.TEXT_MUTED)
+        button = QColor(c.BG_ELEVATED)
+        highlight = QColor(c.BG_SELECTED_ROW)
+        pal.setColor(QPalette.Window, window)
+        pal.setColor(QPalette.WindowText, text)
+        pal.setColor(QPalette.Base, base)
+        pal.setColor(QPalette.AlternateBase, panel)
+        pal.setColor(QPalette.Text, text)
+        pal.setColor(QPalette.Button, button)
+        pal.setColor(QPalette.ButtonText, text)
+        pal.setColor(QPalette.BrightText, text)
+        pal.setColor(QPalette.ToolTipBase, panel)
+        pal.setColor(QPalette.ToolTipText, text)
+        pal.setColor(QPalette.Highlight, highlight)
+        pal.setColor(QPalette.HighlightedText, text)
+        pal.setColor(QPalette.Link, QColor(c.ACCENT_PRIMARY))
+        pal.setColor(QPalette.PlaceholderText, muted)
+        pal.setColor(QPalette.Disabled, QPalette.WindowText, muted)
+        pal.setColor(QPalette.Disabled, QPalette.Text, muted)
+        pal.setColor(QPalette.Disabled, QPalette.ButtonText, muted)
+        return pal
+
+
+    @classmethod
+    def apply_dark_palette(cls, target) -> None:
+        target.setPalette(cls.dark_palette())
+
+
+    @classmethod
     def app_stylesheet(cls, *, restyle_every_widget: bool = True) -> str:
         c = cls.Colors
         r = cls.Radii
@@ -237,6 +274,9 @@ class DesignTokens:
             background-color: {c.BG_PANEL_ALT};
             color: {c.TEXT_PRIMARY};
             border: 1px solid {c.BORDER_STRONG};
+        }}
+        QLabel, QCheckBox, QRadioButton, QGroupBox {{
+            color: {c.TEXT_PRIMARY};
         }}
         QLabel#PanelTitle {{
             color: {c.TEXT_PRIMARY};
@@ -360,14 +400,23 @@ class DesignTokens:
             background-color: {c.ACCENT_PRIMARY};
             border-radius: 3px;
         }}
+        QCalendarWidget {{
+            background-color: {c.BG_PANEL};
+            color: {c.TEXT_PRIMARY};
+        }}
         QCalendarWidget QAbstractItemView:enabled {{
-            background-color: {c.BG_INPUT};
+            background-color: {c.BG_PANEL};
             color: {c.TEXT_PRIMARY};
             selection-background-color: {c.BG_SELECTED_ROW};
             selection-color: {c.TEXT_PRIMARY};
         }}
         QCalendarWidget QAbstractItemView:disabled {{
             color: {c.TEXT_MUTED};
+        }}
+        QCalendarWidget QTableView {{
+            background-color: {c.BG_PANEL};
+            color: {c.TEXT_PRIMARY};
+            gridline-color: {c.BORDER_SUBTLE};
         }}
         QSplitter::handle {{
             background-color: {c.BORDER_SUBTLE};

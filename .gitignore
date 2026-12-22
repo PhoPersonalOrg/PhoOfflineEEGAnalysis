@@ -42,6 +42,7 @@ output/video_catalog.sqlite
 output/session_catalog/sessions.sqlite
 
 output/behavior_video/
+output/analyze_run_outputs/
 .cursor/hooks/state/continual-learning.json
 .cursor/hooks/state/continual-learning-index.json
 

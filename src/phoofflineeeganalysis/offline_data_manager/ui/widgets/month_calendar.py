@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Set, Tuple
 
 from PyQt5.QtCore import QDate, QDateTime, QEvent, QRectF, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QMouseEvent, QPen
+from PyQt5.QtGui import QColor, QMouseEvent, QPen
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -29,6 +29,7 @@ from phoofflineeeganalysis.analysis.UI.CustomCalendarWidget import (
     CalendarDatasource,
     CustomDataDisplayingCalendar,
     _ensure_utc_day,
+    paint_calendar_day_overlays,
 )
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
 from phoofflineeeganalysis.offline_data_manager.ui.widgets.timed_calendar_grid import TimedCalendarGrid
@@ -83,6 +84,7 @@ class StyledMonthCalendar(CustomDataDisplayingCalendar):
 
     def __init__(self, datasource: Optional[CalendarDatasource] = None, parent: Optional[QWidget] = None, show_video_overlay: bool = True):
         super().__init__(datasource=datasource, parent=parent, show_video_overlay=show_video_overlay)
+        DesignTokens.apply_dark_palette(self)
         self.setNavigationBarVisible(False)
         self.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
         self.setGridVisible(True)
@@ -277,7 +279,21 @@ class StyledMonthCalendar(CustomDataDisplayingCalendar):
 
 
     def paintCell(self, painter, rect, date) -> None:
-        super().paintCell(painter, rect, date)
+        painter.save()
+        in_month = date.month() == self.monthShown() and date.year() == self.yearShown()
+        painter.fillRect(rect, DesignTokens.calendar_cell_bg_qcolor(date in self._selected_days))
+        if date.dayOfWeek() >= 6:
+            day_color = QColor(DesignTokens.Colors.STATUS_DANGER)
+        elif in_month:
+            day_color = QColor(DesignTokens.Colors.TEXT_PRIMARY)
+        else:
+            day_color = QColor(DesignTokens.Colors.TEXT_SECONDARY)
+        painter.setPen(day_color)
+        painter.drawText(rect.adjusted(6, 3, -4, -3), int(Qt.AlignLeft | Qt.AlignTop), str(date.day()))
+        painter.setPen(QPen(QColor(DesignTokens.Colors.BORDER_SUBTLE), 1.0))
+        painter.drawRect(rect.adjusted(0, 0, -1, -1))
+        painter.restore()
+        paint_calendar_day_overlays(painter, rect, date, self.datasource, show_video_overlay=self.show_video_overlay, binge_font=self._binge_font, show_time_labels=False)
         if date in self._selected_days:
             painter.save()
             pen = QPen(DesignTokens.calendar_selection_border_qcolor(), 2.0)
