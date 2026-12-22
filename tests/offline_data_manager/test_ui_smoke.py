@@ -34,6 +34,7 @@ def test_main_window_filters_tabs_and_cancelable_job(tmp_path: Path) -> None:
 
     assert win.day_detail_panel.records_list.count() == 5
     assert "2 session(s), 3 media" in win.day_detail_panel.day_header_label.text()
+    assert not win.windowIcon().isNull()
 
     win.day_detail_panel._on_tab_selected("screenshot")
     assert win.day_detail_panel.records_list.count() == 1

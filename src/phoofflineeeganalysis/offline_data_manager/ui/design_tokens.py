@@ -229,6 +229,12 @@ class DesignTokens:
             color: {c.TEXT_PRIMARY};
             border: 1px solid {c.BORDER_STRONG};
         }}
+        QLabel, QCheckBox, QRadioButton, QGroupBox {{
+            color: {c.TEXT_PRIMARY};
+        }}
+        QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled, QGroupBox:disabled {{
+            color: {c.TEXT_MUTED};
+        }}
         QLabel#PanelTitle {{
             color: {c.TEXT_PRIMARY};
             font-size: 11pt;

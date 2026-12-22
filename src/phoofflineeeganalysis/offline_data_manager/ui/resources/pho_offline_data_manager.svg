@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- App squircle background -->
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#2A333E"/>
+      <stop offset="50%" stop-color="#1B2128"/>
+      <stop offset="100%" stop-color="#11151A"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#586A7E" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#2B3540" stop-opacity="0.9"/>
+    </linearGradient>
+    <radialGradient id="ambientGlow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#4C82E6" stop-opacity="0.26"/>
+      <stop offset="65%" stop-color="#4C82E6" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#4C82E6" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Calendar header -->
+    <linearGradient id="headerGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5B8DEF"/>
+      <stop offset="100%" stop-color="#3566C7"/>
+    </linearGradient>
+    <!-- Binder ring -->
+    <linearGradient id="ringGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F0F5FA"/>
+      <stop offset="100%" stop-color="#9BA8B5"/>
+    </linearGradient>
+    <!-- Waveform gradient -->
+    <linearGradient id="waveGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#79B8FF"/>
+      <stop offset="30%" stop-color="#E6EDF3"/>
+      <stop offset="70%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#56D364"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Base squircle -->
+  <rect x="32" y="32" width="960" height="960" rx="224" ry="224" fill="url(#bgGrad)"/>
+  <rect x="32" y="32" width="960" height="960" rx="224" ry="224" fill="url(#ambientGlow)"/>
+
+  <!-- Subtle outer specular border -->
+  <rect x="40" y="40" width="944" height="944" rx="216" ry="216" fill="none" stroke="url(#borderGrad)" stroke-width="14"/>
+
+  <!-- Card soft shadow -->
+  <rect x="164" y="246" width="696" height="632" rx="88" ry="88" fill="#07090C" fill-opacity="0.55"/>
+
+  <!-- Calendar card body (rounded corners directly, no clipPath for SVG Tiny compatibility) -->
+  <rect x="164" y="214" width="696" height="632" rx="88" ry="88" fill="#151A20"/>
+
+  <!-- Blue header bar with rounded top corners only (x=164..860, y=214..378, r=88) -->
+  <path d="M 252 214 L 772 214 A 88 88 0 0 1 860 302 L 860 378 L 164 378 L 164 302 A 88 88 0 0 1 252 214 Z"
+        fill="url(#headerGrad)"/>
+  <!-- Subtle highlight stripe at bottom of header -->
+  <rect x="164" y="370" width="696" height="8" fill="#79B8FF" fill-opacity="0.35"/>
+
+  <!-- Subtle calendar grid lines -->
+  <g stroke="#242C36" stroke-width="6">
+    <line x1="338" y1="378" x2="338" y2="846"/>
+    <line x1="512" y1="378" x2="512" y2="846"/>
+    <line x1="686" y1="378" x2="686" y2="846"/>
+    <line x1="164" y1="534" x2="860" y2="534"/>
+    <line x1="164" y1="690" x2="860" y2="690"/>
+  </g>
+
+  <!-- Selected day cell highlight (row 2, col 2) -->
+  <rect x="344" y="540" width="162" height="144" rx="14" fill="#2A3B52" stroke="#5B8DEF" stroke-width="6"/>
+
+  <!-- Recording session / modality bars (chunky for small-size legibility) -->
+  <!-- Row 1 -->
+  <rect x="192" y="422" width="118" height="28" rx="14" fill="#2EA043"/>
+  <rect x="192" y="466" width="84" height="24" rx="12" fill="#4C82E6"/>
+
+  <rect x="366" y="422" width="118" height="28" rx="14" fill="#4C82E6"/>
+  <rect x="366" y="466" width="118" height="24" rx="12" fill="#009688"/>
+
+  <rect x="540" y="422" width="118" height="28" rx="14" fill="#2EA043"/>
+  <rect x="540" y="466" width="76" height="24" rx="12" fill="#D29922"/>
+
+  <rect x="714" y="422" width="106" height="28" rx="14" fill="#9C27B0"/>
+
+  <!-- Row 2 -->
+  <rect x="192" y="578" width="100" height="28" rx="14" fill="#009688"/>
+  <rect x="192" y="622" width="118" height="24" rx="12" fill="#2EA043"/>
+
+  <rect x="366" y="578" width="118" height="28" rx="14" fill="#5B8DEF"/>
+  <rect x="366" y="622" width="96" height="24" rx="12" fill="#2EA043"/>
+
+  <rect x="540" y="578" width="118" height="28" rx="14" fill="#2EA043"/>
+  <rect x="540" y="622" width="118" height="24" rx="12" fill="#C4305C"/>
+
+  <rect x="714" y="578" width="118" height="28" rx="14" fill="#4C82E6"/>
+
+  <!-- Row 3 -->
+  <rect x="192" y="734" width="118" height="28" rx="14" fill="#D29922"/>
+  <rect x="198" y="778" width="76" height="24" rx="12" fill="#4C82E6"/>
+
+  <rect x="366" y="734" width="118" height="28" rx="14" fill="#2EA043"/>
+  <rect x="366" y="778" width="110" height="24" rx="12" fill="#9C27B0"/>
+
+  <rect x="540" y="734" width="92" height="28" rx="14" fill="#4C82E6"/>
+
+  <rect x="714" y="734" width="118" height="28" rx="14" fill="#2EA043"/>
+  <rect x="714" y="778" width="88" height="24" rx="12" fill="#009688"/>
+
+  <!-- Dark translucent ribbon behind EEG waveform for crisp separation -->
+  <rect x="169" y="538" width="686" height="160" fill="#11161C" fill-opacity="0.72"/>
+
+  <!-- Card crisp outer border -->
+  <rect x="164" y="214" width="696" height="632" rx="88" ry="88" fill="none" stroke="#3E4C5C" stroke-width="10"/>
+
+  <!-- Calendar binder rings (top) -->
+  <rect x="308" y="138" width="68" height="148" rx="34" fill="#0B0E12" fill-opacity="0.45"/>
+  <rect x="312" y="128" width="60" height="146" rx="30" fill="url(#ringGrad)" stroke="#181D23" stroke-width="8"/>
+
+  <rect x="648" y="138" width="68" height="148" rx="34" fill="#0B0E12" fill-opacity="0.45"/>
+  <rect x="652" y="128" width="60" height="146" rx="30" fill="url(#ringGrad)" stroke="#181D23" stroke-width="8"/>
+
+  <!-- Bold EEG brainwave trace sweeping across the center -->
+  <!-- Dark backing stroke for contrast at tiny icon sizes -->
+  <path d="M 104 618 L 248 618 L 296 558 L 348 682 L 418 438 L 492 778 L 560 510 L 616 664 L 664 590 L 708 636 L 748 618 L 920 618"
+        fill="none" stroke="#0C1117" stroke-width="64" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.88"/>
+  <!-- Soft blue/cyan outer glow -->
+  <path d="M 104 618 L 248 618 L 296 558 L 348 682 L 418 438 L 492 778 L 560 510 L 616 664 L 664 590 L 708 636 L 748 618 L 920 618"
+        fill="none" stroke="#5B8DEF" stroke-width="46" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.42"/>
+  <!-- Crisp luminous main EEG line -->
+  <path d="M 104 618 L 248 618 L 296 558 L 348 682 L 418 438 L 492 778 L 560 510 L 616 664 L 664 590 L 708 636 L 748 618 L 920 618"
+        fill="none" stroke="url(#waveGrad)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

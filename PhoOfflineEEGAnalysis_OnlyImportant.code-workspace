@@ -94,6 +94,14 @@
 					"useVsCodeApi": true,
 					"command": "workbench.action.tasks.runTask",
 					"args": ["Transcripts DB"]
+				},
+				{
+					"name": "$(device-desktop) Screen Recording",
+					"tooltip": "run_batch_pipeline.py screen --days 7 (desktop ddagrab idle / window / activity / frustration)",
+					"color": "#FF6F00",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Screen Recording"]
 				}
 			]
 		}

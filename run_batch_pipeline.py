@@ -474,20 +474,16 @@ def step_interaction(runner: CohortRunner, args: argparse.Namespace) -> Dict[str
 
 
 def step_screen(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
-	from phoofflineeeganalysis.offline_data_manager.screen_recording_analysis import run_screen_analyses
-
 	start_local, end_local = resolve_window(args)
-	out = run_screen_analyses(runner.service.media_catalog, days=window_days(start_local, end_local), use_cache=not bool(args.force))
-	cache_root = Path(runner.service.media_catalog.db_path).parent / "screen_recording_cache"
+	res = runner.service.compute_screen_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
 	artifacts: List[Dict[str, Any]] = []
-	for (a_day, a_monitor) in sorted(out.keys()):
-		results = out[(a_day, a_monitor)]
-		nodes = sorted(str(k) for k in results.keys()) if isinstance(results, dict) else []
-		print(f"  {a_day} monitor={a_monitor}: outputs={nodes}")
-		artifacts.append(artifact_record("screen", "screen_recording", f"{a_day}|mon{int(a_monitor)}", "cache", cache_root, {"nodes": nodes, "monitor": int(a_monitor)}))
-	## END for (a_day, a_monitor) in sorted(out.keys())...
+	for day, r in (res or {}).items():
+		print(f"  {day}: status={r.status} videos={r.n_videos} intervals={len(r.intervals)}")
+		manifest = Path(r.day_dir).joinpath("manifest.json") if getattr(r, "day_dir", None) else ""
+		artifacts.append(artifact_record("screen", "screen_recording", str(day), "manifest", manifest, {"status": r.status, "n_videos": int(r.n_videos), "n_events": int(r.n_events), "n_intervals": int(len(r.intervals))}))
+	## END for day, r in (res or {}).items()...
 
-	return {"n_groups": len(out), "cache_root": cache_root.as_posix(), "artifacts": artifacts}
+	return {"n_days": len(res or {}), "artifacts": artifacts}
 
 
 def step_run(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:

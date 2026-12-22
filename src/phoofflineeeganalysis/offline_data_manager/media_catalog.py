@@ -119,6 +119,26 @@ CREATE TABLE IF NOT EXISTS interaction_days (
     computed_at TEXT,
     error TEXT
 );
+
+CREATE TABLE IF NOT EXISTS screen_results (
+    video_path TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    n_events INTEGER,
+    computed_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS screen_days (
+    day TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    n_videos INTEGER,
+    n_intervals INTEGER,
+    summary_json TEXT,
+    detectors_json TEXT,
+    day_dir TEXT,
+    computed_at TEXT,
+    error TEXT
+);
 """
 
 
@@ -1048,6 +1068,55 @@ class MediaCatalog:
         with self._lock:
             with self._connect() as conn:
                 return pd.read_sql_query("SELECT * FROM interaction_days ORDER BY day DESC", conn)
+
+
+    def upsert_screen_result(self, *, video_path: Union[str, Path], status: str, n_events: Optional[int] = None, error: Optional[str] = None) -> None:
+        """Record per-video desktop screen-recording analysis status (``computed`` / ``failed``)."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO screen_results (video_path, status, n_events, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(video_path) DO UPDATE SET
+                        status = excluded.status, n_events = excluded.n_events, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(Path(video_path).resolve()), status, n_events, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_screen_results_df(self, video_paths: Optional[Sequence[Union[str, Path]]] = None) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                df = pd.read_sql_query("SELECT * FROM screen_results", conn)
+        if video_paths is not None and not df.empty:
+            wanted = {str(Path(p).resolve()) for p in video_paths}
+            df = df.loc[df["video_path"].isin(wanted)].copy()
+        return df
+
+
+    def upsert_screen_day(self, *, day: str, status: str, n_videos: Optional[int] = None, n_intervals: Optional[int] = None, summary_json: Optional[str] = None, detectors_json: Optional[str] = None, day_dir: Optional[Union[str, Path]] = None, error: Optional[str] = None) -> None:
+        """Record per-local-day desktop screen-recording detection status."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO screen_days (day, status, n_videos, n_intervals, summary_json, detectors_json, day_dir, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(day) DO UPDATE SET
+                        status = excluded.status, n_videos = excluded.n_videos, n_intervals = excluded.n_intervals, summary_json = excluded.summary_json,
+                        detectors_json = excluded.detectors_json, day_dir = excluded.day_dir, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(day), status, n_videos, n_intervals, summary_json, detectors_json, str(day_dir) if day_dir is not None else None, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_screen_days_df(self) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                return pd.read_sql_query("SELECT * FROM screen_days ORDER BY day DESC", conn)
 
 
     def recompute_duplicates(self, duration_tol_sec: float = DEFAULT_DURATION_TOL_SEC) -> Dict[str, int]:

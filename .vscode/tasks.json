@@ -108,6 +108,24 @@
 				"focus": true
 			},
 			"problemMatcher": []
+		},
+		{
+			"label": "Screen Recording",
+			"type": "process",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
+			"args": ["run_batch_pipeline.py", "screen", "--days", "7"],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": []
 		}
 	]
 }
