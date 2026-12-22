@@ -85,6 +85,14 @@ def test_dialogs_roundtrip_params(tmp_path: Path) -> None:
     svc = build_populated_sample_service(tmp_path)
 
     src_dlg = SourcesPathsDialog(service=svc)
+    src_dlg.resize(1020, 830)
+    src_dlg.show()
+    app.processEvents()
+    path_edits = [src_dlg.session_db_edit, src_dlg.media_db_edit, src_dlg.media_yaml_edit, src_dlg.pickled_edit, src_dlg.consolidate_dest_edit]
+    for edit in path_edits:
+        assert edit.width() > 400, f"path edit stayed narrow: {edit.width()}px"
+        assert edit.mapTo(src_dlg, edit.rect().topLeft()).x() < 420
+    ## END for edit in path_edits...
     res = src_dlg.build_result()
     assert len(res["paths"].lab_recorder_dirs) == 2
     assert len(res["media_specs"]) == 5

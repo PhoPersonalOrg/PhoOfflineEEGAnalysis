@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor, QFont
+from PyQt5.QtWidgets import QFormLayout
 
 from phoofflineeeganalysis.offline_data_manager.media_modalities import MODALITY_CATEGORY_HEX, SESSION_STATUS_HEX
 
@@ -77,6 +79,13 @@ class DesignTokens:
         font.setStyleHint(QFont.Monospace)
         font.setBold(bold)
         return font
+
+
+    @classmethod
+    def configure_form_layout(cls, form: QFormLayout) -> None:
+        """Left-align form contents and grow non-fixed fields. macOS defaults otherwise keep path edits at size hint and center the form."""
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
 
 
     @classmethod

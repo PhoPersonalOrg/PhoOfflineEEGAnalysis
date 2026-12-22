@@ -29,10 +29,6 @@
 			"path": "../NeuroPy"
 		},
 		{
-			"name": "stream_viewer",
-			"path": "../stream_viewer"
-		},
-		{
 			"name": "whisper-timestamped",
 			"path": "../whisper-timestamped"
 		},
@@ -149,7 +145,6 @@
 	},
 	"extensions": {
 		"recommendations": [
-			"jkearins.action-buttons-ext",
 			"fabervi.cursor-sync"
 		]
 	}
