@@ -400,6 +400,28 @@ class OfflineDataManagerService:
         return result
 
 
+    def search_sessions(self, q: str = "", *, t0: Optional[float] = None, t1: Optional[float] = None, limit: int = 100) -> Dict[str, Any]:
+        """Search sessions, scalar features, and media. Uses the LAN data server when ``PHO_BEHAVIORAL_SERVER_URL`` is set."""
+        from phoofflineeeganalysis.offline_data_manager.behavioral_server_client import search_if_configured
+
+        remote = search_if_configured(q, t0=t0, t1=t1, limit=limit)
+        if remote is not None:
+            return remote
+        df = self.session_catalog.load_sessions_dataframe()
+        hits = []
+        needle = str(q or "").lower()
+        if len(df):
+            for rec in df.to_dict(orient="records"):
+                blob = f"{rec.get('xdf_path', '')} {rec.get('xdf_filename', '')} {rec.get('routine_name', '')}".lower()
+                if needle and needle not in blob:
+                    continue
+                hits.append({"xdf_path": rec.get("xdf_path"), "xdf_filename": rec.get("xdf_filename"), "status": rec.get("status")})
+                if len(hits) >= int(limit):
+                    break
+            ## END for rec in session records...
+        return {"query": q, "sessions": hits, "features": [], "media": []}
+
+
     def calendar_payload(self, *, modality_filters: Optional[Iterable[str]] = None, include_duplicates: bool = False, build_datasource: bool = True) -> Dict[str, Any]:
         """Build filtered session + media DataFrames (and optional ``CalendarDatasource``) for month calendar rendering."""
         expanded = expand_modality_filters(modality_filters)

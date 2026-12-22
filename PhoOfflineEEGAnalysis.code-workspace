@@ -59,6 +59,12 @@
 		{
 			"name": "IOGraph",
 			"path": "../IOGraph"
+		},
+		{
+			"path": "../pho-behavioral-server"
+		},
+		{
+			"path": "../flutter_lsl_timeline"
 		}
 	],
 	"settings": {

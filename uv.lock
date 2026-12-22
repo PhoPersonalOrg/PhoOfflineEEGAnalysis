@@ -3999,7 +3999,7 @@ dependencies = [
     { name = "jupyter-bokeh" },
     { name = "klepto" },
     { name = "matplotlib" },
-    { name = "nptyping" },
+    { name = "np2typing", extra = ["complete"] },
     { name = "numpy" },
     { name = "pandas" },
     { name = "panel" },
@@ -4032,7 +4032,7 @@ requires-dist = [
     { name = "jupyter-bokeh", specifier = ">=3.0.7,<4.0.0" },
     { name = "klepto", specifier = ">=0.2.2,<0.3.0" },
     { name = "matplotlib", specifier = ">=3.6.3,<4.0.0" },
-    { name = "nptyping", specifier = ">=2.5.0,<3.0.0" },
+    { name = "np2typing", extras = ["complete"], specifier = ">=2.6.3,<3.0.0" },
     { name = "numba", marker = "extra == 'acceleration'", specifier = ">=0.56.4,<0.57.0" },
     { name = "numpy", specifier = ">=1.20,<2.0" },
     { name = "pandas", specifier = "==1.5.3" },
@@ -4107,6 +4107,24 @@ wheels = [
 ]
 
 [[package]]
+name = "np2typing"
+version = "2.6.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/eb/16/ebdabe38769a2980044a450c9cd488be09e33889e543a3fe4a5554862da8/np2typing-2.6.3.tar.gz", hash = "sha256:8e64bba39960c388d4fd8a28d1a5d681fdfa0abdd347e88c6b23c6a00241381b", size = 71805, upload-time = "2025-11-01T14:46:31.235Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4c/e7/ee9b89d4aeb08f22a3b17f34f51b44cb17a46b2aebebad3c1056627c864b/np2typing-2.6.3-py3-none-any.whl", hash = "sha256:531770e380116022a0cb2de1cd618f9b0f3fd3e6bfec4fec0626ed260adc6f20", size = 37317, upload-time = "2025-11-01T14:46:29.95Z" },
+]
+
+[package.optional-dependencies]
+complete = [
+    { name = "pandas" },
+    { name = "pandas-stubs-fork" },
+]
+
+[[package]]
 name = "npe2"
 version = "0.8.2"
 source = { registry = "https://pypi.org/simple" }
@@ -4124,18 +4142,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/29/0a/1a6ed44b038484a064a0ac8e5f96aae6ddb8768789145cf7e65e699b324b/npe2-0.8.2.tar.gz", hash = "sha256:6e41cc1f2c873257d864980dd281b5bb649a84cef02feeb0cdda1a9d23fd8f8b", size = 122768, upload-time = "2026-04-04T20:55:11.9Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/52/a6/f318fbc7bbb62361d36cb694f399f765f57fb282fdadc3aa2fef4dafd62d/npe2-0.8.2-py3-none-any.whl", hash = "sha256:80eff5fef50352cf0f3407c4c1122a7ae186aede40a21fd595cf91988cd55a9d", size = 93921, upload-time = "2026-04-04T20:55:10.552Z" },
-]
-
-[[package]]
-name = "nptyping"
-version = "2.5.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/e1/b7/ffe533358c32506b1708feec0fb04ba0a35a959a94163fff5333671909da/nptyping-2.5.0.tar.gz", hash = "sha256:e3d35b53af967e6fb407c3016ff9abae954d3a0568f7cc13a461084224e8e20a", size = 71623, upload-time = "2023-02-20T21:57:11.814Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b1/28/92edc05378175de13a3d4986cee7531853634a22b7e5e21a988fa84fde3f/nptyping-2.5.0-py3-none-any.whl", hash = "sha256:764e51836faae33a7ae2e928af574cfb701355647accadcc89f2ad793630b7c8", size = 37602, upload-time = "2023-02-20T21:57:09.61Z" },
 ]
 
 [[package]]
@@ -4525,6 +4531,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/86/60/901bacfcc4e67499e37198ad199fb7c113b06814148f7f4822816467a925/pandas_flavor-0.8.1.tar.gz", hash = "sha256:255fa5851833ee0132c4fdd6c1565ec1e938a8c2671c37e408006da6b2bdc366", size = 98266, upload-time = "2025-11-22T11:03:11.209Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/30/04/b57109ac39c90054ca8239daa61f619042b73406309c33df06d3b73a48a7/pandas_flavor-0.8.1-py3-none-any.whl", hash = "sha256:6a74c48a7014e27117a164b687c23ca9f7da46c5b198a516ab4ebaa22435292b", size = 8528, upload-time = "2025-11-22T11:03:10.368Z" },
+]
+
+[[package]]
+name = "pandas-stubs-fork"
+version = "1.5.3.230214"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "types-pytz" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a2/c8/420845706602a34e8a045c8a8b7a111279263ba6b729ed73433cc3650392/pandas-stubs-fork-1.5.3.230214.tar.gz", hash = "sha256:30109f89917f9d309499cefeaa22440a138085af305a90ef8e92a1f03a414c16", size = 93636, upload-time = "2023-02-20T20:47:53.243Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6c/8b/54bdecffc0e6c1f369d5882df5ba97757185a4c3f6aa8b755f3758a351a2/pandas_stubs_fork-1.5.3.230214-py3-none-any.whl", hash = "sha256:06dabada080f11004e3aa83fffd11bedd7f4b3bbea74c7b9ca74921456d91f4b", size = 148623, upload-time = "2023-02-20T20:47:45.055Z" },
 ]
 
 [[package]]
@@ -7611,6 +7629,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/f5/24/cb09efec5cc954f7f9b930bf8279447d24618bb6758d4f6adf2574c41780/typer-0.24.1.tar.gz", hash = "sha256:e39b4732d65fbdcde189ae76cf7cd48aeae72919dea1fdfc16593be016256b45", size = 118613, upload-time = "2026-02-21T16:54:40.609Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4a/91/48db081e7a63bb37284f9fbcefda7c44c277b18b0e13fbc36ea2335b71e6/typer-0.24.1-py3-none-any.whl", hash = "sha256:112c1f0ce578bfb4cab9ffdabc68f031416ebcc216536611ba21f04e9aa84c9e", size = 56085, upload-time = "2026-02-21T16:54:41.616Z" },
+]
+
+[[package]]
+name = "types-pytz"
+version = "2026.6.0.20261217"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/97/ee/06e5f37e12e48f38479cc22a228b7e1af7563d83685005b850fc70f4101d/types_pytz-2026.6.0.20261217.tar.gz", hash = "sha256:09ae2f3948cc65f6d521847441df455e4eaaaa3fcb56b7c7e858a53f19c302f1", size = 11372, upload-time = "2026-12-17T07:52:36.223Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ad/6b/db9304bd984f9da9368d700213afe91c704c7265af7f491048da6c7d7c22/types_pytz-2026.6.0.20261217-py3-none-any.whl", hash = "sha256:42a6e7e34a2a3ba4b2666307dd28ca128caade5a7aedf892365ca43a6dc717ca", size = 10163, upload-time = "2026-12-17T07:52:35.536Z" },
 ]
 
 [[package]]

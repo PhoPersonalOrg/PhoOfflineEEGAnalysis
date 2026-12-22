@@ -401,6 +401,16 @@ class StandaloneResultsBrowserApp(param.Parameterized):
         return app.panel()
 
 
+def lan_session_index(q: str = "", *, limit: int = 100):
+    """List sessions from pho-behavioral-server when ``PHO_BEHAVIORAL_SERVER_URL`` is set."""
+    from phoofflineeeganalysis.offline_data_manager.behavioral_server_client import search_if_configured
+
+    remote = search_if_configured(q, limit=limit)
+    if remote is None:
+        return None
+    return remote.get("sessions") or []
+
+
 def _get_default_panel():
     try:
         ds = globals().get('ds_disk', None)
