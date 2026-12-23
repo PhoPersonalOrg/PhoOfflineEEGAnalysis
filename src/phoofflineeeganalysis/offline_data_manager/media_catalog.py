@@ -30,7 +30,7 @@ from phoofflineeeganalysis.offline_data_manager.video_ingest_helpers import (
     exclusive_open_succeeds,
     format_hint_for_path,
     is_recording_complete,
-    is_usb_eyecam_filename,
+    is_eye_recording_video,
     localize_naive_filename_datetime,
     parse_media_timestamp,
     probe_image_dimensions,
@@ -732,7 +732,7 @@ class MediaCatalog:
                     height_i = int(height) if height is not None and pd.notna(height) else None
                     size_i = int(file_size) if file_size is not None and pd.notna(file_size) else None
 
-                    category = "EyeRecordings" if is_usb_eyecam_filename(path) else spec.category
+                    category = "EyeRecordings" if is_eye_recording_video(path, width=width_i, height=height_i) else spec.category
                     self.upsert_video(
                         video_path=path,
                         category=category,
@@ -848,7 +848,7 @@ class MediaCatalog:
             ## END for path in _iter_non_video_files(...)...
         ## END for spec in specs...
 
-        recategorized = self.recategorize_usb_eyecam()
+        recategorized = self.recategorize_eye_recordings()
         return {
             "sources": len(specs),
             "found": found,
@@ -859,12 +859,12 @@ class MediaCatalog:
             "upserted_screenshot": by_kind.get("screenshot", 0),
             "upserted_audio": by_kind.get("audio", 0),
             "upserted_events": by_kind.get("events", 0),
-            "recategorized_usb_eyecam": recategorized,
+            "recategorized_eye_recordings": recategorized,
         }
 
 
-    def recategorize_usb_eyecam(self) -> int:
-        """Retag catalog rows whose filenames are USB EyeCam clips as ``EyeRecordings``."""
+    def recategorize_eye_recordings(self) -> int:
+        """Retag USB EyeCam clips and 176x176 EyeTrackVR IR crops as ``EyeRecordings``."""
         with self._lock:
             with self._connect() as conn:
                 cur = conn.execute(
@@ -872,12 +872,21 @@ class MediaCatalog:
                     UPDATE videos
                     SET category = 'EyeRecordings', updated_at = ?
                     WHERE category != 'EyeRecordings'
-                      AND (filename LIKE 'CAM_epocXEyeCamUSB_%' OR stem LIKE 'CAM_epocXEyeCamUSB_%')
+                      AND (
+                        filename LIKE 'CAM_epocXEyeCamUSB_%'
+                        OR stem LIKE 'CAM_epocXEyeCamUSB_%'
+                        OR (width = 176 AND height = 176)
+                      )
                     """,
                     (_utc_now_iso(),),
                 )
                 conn.commit()
                 return int(cur.rowcount or 0)
+
+
+    def recategorize_usb_eyecam(self) -> int:
+        """Backward-compatible alias for ``recategorize_eye_recordings``."""
+        return self.recategorize_eye_recordings()
 
 
     def load_videos_df(self, parse_datetimes: bool = True, localize_naive: bool = False) -> pd.DataFrame:
