@@ -10,7 +10,7 @@ Usage (PowerShell, from the repo root):
     uv run --frozen python run_batch_pipeline.py all --days 120
     uv run --frozen python run_batch_pipeline.py all --days 120 --also transcribe,transcripts-lsl,behavior,screen --transcribe-format REC_continuous_video_recorder --transcript-recordings-dir "M:\\ScreenRecordings\\EyeTrackerVR_Recordings"
 
-Steps (in ``all`` order): discover, media, transcribe*, transcripts-lsl*, transcripts-db, backfill, compute, binge, behavior*, screen*, interaction*, run   (* = opt-in via --also)
+Steps (in ``all`` order): discover, media, transcribe*, transcripts-lsl*, transcripts-db, backfill, compute, binge, behavior*, screen*, interaction*, eye*, run   (* = opt-in via --also)
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from phoofflineeeganalysis.offline_data_manager.session_catalog import SessionCa
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_WHISPER_REPO = REPO_ROOT.parent / "whisper-timestamped"
-ALL_STEPS = ["discover", "media", "transcribe", "transcripts-lsl", "transcripts-db", "backfill", "compute", "binge", "behavior", "screen", "interaction", "run"]
+ALL_STEPS = ["discover", "media", "transcribe", "transcripts-lsl", "transcripts-db", "backfill", "compute", "binge", "behavior", "screen", "interaction", "eye", "run"]
 DEFAULT_ALL_STEPS = ["discover", "media", "transcripts-db", "backfill", "compute", "binge", "run"]
 MATCH_TOLERANCE_S = 120.0
 # Outputs the summary row + NPZ read. Already-complete sessions skip the graph and yield an empty result, so these are
@@ -473,6 +473,20 @@ def step_interaction(runner: CohortRunner, args: argparse.Namespace) -> Dict[str
 	return {"n_days": len(res or {}), "artifacts": artifacts}
 
 
+def step_eye(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
+	start_local, end_local = resolve_window(args)
+	res = runner.service.compute_eye_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
+	days = res.get("days", {}) if isinstance(res, dict) else {}
+	artifacts: List[Dict[str, Any]] = []
+	for day, r in days.items():
+		print(f"  {day}: status={r.status} videos={r.n_videos} intervals={len(r.intervals)}")
+		manifest = Path(r.day_dir).joinpath("manifest.json") if getattr(r, "day_dir", None) else ""
+		artifacts.append(artifact_record("eye", "eye_video", str(day), "manifest", manifest, {"status": r.status, "n_videos": int(r.n_videos), "n_intervals": int(len(r.intervals))}))
+	## END for day, r in days.items()...
+
+	return {"n_days": len(days), "artifacts": artifacts}
+
+
 def step_screen(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	start_local, end_local = resolve_window(args)
 	res = runner.service.compute_screen_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
@@ -525,6 +539,7 @@ STEP_FUNCS: Dict[str, Callable[[CohortRunner, argparse.Namespace], Dict[str, Any
 	"behavior": step_behavior,
 	"screen": step_screen,
 	"interaction": step_interaction,
+	"eye": step_eye,
 	"run": step_run,
 }
 

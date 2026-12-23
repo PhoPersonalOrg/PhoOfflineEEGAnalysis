@@ -102,6 +102,14 @@
 					"useVsCodeApi": true,
 					"command": "workbench.action.tasks.runTask",
 					"args": ["Screen Recording"]
+				},
+				{
+					"name": "$(eye) Eye Video",
+					"tooltip": "run_batch_pipeline.py eye --days 7 (EyeTrackVR / USB EyeCam mEYE + ellipse pupillometry)",
+					"color": "#9C27B0",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Eye Video"]
 				}
 			]
 		}

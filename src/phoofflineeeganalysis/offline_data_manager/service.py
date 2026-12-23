@@ -605,6 +605,7 @@ class OfflineDataManagerService:
             behavior_by_path = self.behavior_status() if include_media_results else {}
             interaction_by_path = self.interaction_status() if include_media_results else {}
             screen_by_path = self.screen_status() if include_media_results else {}
+            eye_by_path = self.eye_status() if include_media_results else {}
             for row in media_df.loc[m_mask].itertuples():
                 rec_dt = getattr(row, "recording_datetime", None)
                 if isinstance(rec_dt, pd.Timestamp):
@@ -633,6 +634,7 @@ class OfflineDataManagerService:
                         "behavior_status": (behavior_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
                         "interaction_status": (interaction_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
                         "screen_status": (screen_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
+                        "eye_status": (eye_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
                     }
                 )
             ## END for row in media_df.loc[m_mask].itertuples()...
@@ -805,6 +807,63 @@ class OfflineDataManagerService:
         store = ScreenStore(recipe_from_process_defaults(self.paths.process_defaults).get("output_root"))
         intervals, timeseries, events, manifest = store.load_day(day)
         return {"intervals": intervals, "timeseries": timeseries, "events": events, "manifest": manifest, "summary": manifest, "day_dir": store.day_dir(day)}
+
+
+    def eye_pipeline(self, **recipe_overrides: Any) -> Any:
+        """``EyeVideoPipeline`` wired to the media catalog and ``process_defaults['eye_recipe']``."""
+        from phoofflineeeganalysis.eye_video.pipeline import EyeVideoPipeline
+        from phoofflineeeganalysis.eye_video.recipe import recipe_from_process_defaults
+
+        return EyeVideoPipeline(recipe=recipe_from_process_defaults(self.paths.process_defaults, **recipe_overrides), catalog=self.media_catalog)
+
+
+    def compute_eye_videos(self, records_or_paths: Sequence[Union[Dict[str, Any], str, Path]], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, detectors_only: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Extract eye features for the selected EyeRecordings videos, then re-run detection for each local day they touch."""
+        wanted: List[str] = []
+        for item in records_or_paths:
+            raw = (item.get("video_path") or item.get("path")) if isinstance(item, dict) else item
+            if raw:
+                wanted.append(str(Path(str(raw)).resolve()))
+        ## END for item in records_or_paths...
+
+        if not wanted:
+            raise ValueError("No videos selected for eye compute")
+        pipe = self.eye_pipeline(**recipe_overrides)
+        rows = pipe.catalog_video_rows()
+        if rows.empty:
+            raise ValueError("No cataloged eye videos (check eye_recipe['categories'])")
+        rows = rows.loc[rows["video_path"].map(lambda p: str(Path(str(p)).resolve())).isin(set(wanted))]
+        if rows.empty:
+            raise ValueError(f"Selected videos are not cataloged in categories {pipe.recipe['categories']}")
+        return pipe.run_videos(rows, force=force, detectors_only=detectors_only, progress=progress, cancel_event=cancel_event)
+
+
+    def compute_eye_days(self, days: Sequence[Any], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, detectors_only: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Compute eye features (missing only, unless *force*) + detections for whole local days."""
+        return self.eye_pipeline(**recipe_overrides).run_days(list(days), force=force, detectors_only=detectors_only, progress=progress, cancel_event=cancel_event)
+
+
+    def eye_status(self, video_paths: Optional[Sequence[Union[str, Path]]] = None) -> Dict[str, Dict[str, Any]]:
+        """``{resolved_video_path: {status, n_frames, computed_at, error, ...}}`` from the ``eye_results`` table."""
+        if not (self.paths.media_catalog_path.exists() or self._media_catalog is not None):
+            return {}
+        try:
+            df = self.media_catalog.load_eye_results_df(video_paths)
+        except Exception:
+            return {}
+        if df is None or df.empty:
+            return {}
+        return {str(r["video_path"]): {k: (None if (isinstance(v, float) and pd.isna(v)) else v) for k, v in r.items()} for r in df.to_dict(orient="records")}
+
+
+    def load_eye_day(self, day: Any) -> Dict[str, Any]:
+        """Stored eye detections for a local day: ``intervals`` / ``timeseries`` DataFrames + ``manifest`` / ``summary``."""
+        from phoofflineeeganalysis.eye_video.recipe import recipe_from_process_defaults
+        from phoofflineeeganalysis.eye_video.store import EyeStore
+
+        store = EyeStore(recipe_from_process_defaults(self.paths.process_defaults).get("output_root"))
+        intervals, timeseries, manifest = store.load_day(day)
+        return {"intervals": intervals, "timeseries": timeseries, "manifest": manifest, "summary": manifest.get("summary", {}), "day_dir": store.day_dir(day)}
 
 
     def binge_calendar_dataframe(self) -> pd.DataFrame:

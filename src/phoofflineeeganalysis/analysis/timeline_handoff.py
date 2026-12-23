@@ -75,6 +75,16 @@ def resolve_screen_output_root() -> Optional[str]:
     return str(root.resolve()) if (root / "days").is_dir() else None
 
 
+def resolve_eye_output_root() -> Optional[str]:
+    """Eye-video pupillometry results root forwarded to the timeline (None if no day outputs exist yet)."""
+    try:
+        from phoofflineeeganalysis.eye_video.store import default_eye_output_root
+        root = Path(os.environ.get("PHO_EYE_OUTPUT_ROOT") or default_eye_output_root())
+    except Exception:
+        return None
+    return str(root.resolve()) if (root / "days").is_dir() else None
+
+
 def resolve_pyphotimeline_root() -> Path:
     env = os.environ.get("PYPHOTIMELINE_ROOT")
     if env:
@@ -427,6 +437,9 @@ def spawn_offline_timeline_sessions(sessions: Sequence[Union[str, Path, Dict[str
     screen_root = resolve_screen_output_root()
     if screen_root:
         clean_env.setdefault("PHO_SCREEN_OUTPUT_ROOT", screen_root)
+    eye_root = resolve_eye_output_root()
+    if eye_root:
+        clean_env.setdefault("PHO_EYE_OUTPUT_ROOT", eye_root)
     _LAST_SPAWN_MONOTONIC = time.monotonic()
     log_path = _timeline_spawn_log_path()
     log_fh = open(log_path, "ab", buffering=0)

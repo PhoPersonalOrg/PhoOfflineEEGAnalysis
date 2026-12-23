@@ -432,6 +432,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
         self.day_detail_panel.computeBehaviorRequested.connect(self._start_compute_behavior)
         self.day_detail_panel.computeInteractionRequested.connect(self._start_compute_interaction)
         self.day_detail_panel.computeScreenRequested.connect(self._start_compute_screen)
+        self.day_detail_panel.computeEyeRequested.connect(self._start_compute_eye)
         self.day_detail_panel.statusMessage.connect(self.statusBar().showMessage)
         self.job_log_panel.cancelRequested.connect(self.on_cancel_job)
         self._batch_lab_window = None
@@ -791,6 +792,8 @@ class PhoOfflineDataManagerWindow(QMainWindow):
                 rec["interaction_status"] = old.get("interaction_status")
             if rec.get("screen_status") is None and old.get("screen_status"):
                 rec["screen_status"] = old.get("screen_status")
+            if rec.get("eye_status") is None and old.get("eye_status"):
+                rec["eye_status"] = old.get("eye_status")
         ## END for rec in records...
 
         return records
@@ -1198,6 +1201,41 @@ class PhoOfflineDataManagerWindow(QMainWindow):
                 for day, day_res in (result or {}).items():
                     self.log(f"  {day}: {getattr(day_res, 'status', '?')} videos={getattr(day_res, 'n_videos', 0)} intervals={len(getattr(day_res, 'intervals', []))}")
                 ## END for day, day_res in (result or {}).items()...
+
+            self._schedule_catalog_refresh(full=True)
+
+        self._run_job(job_label, _work, _done, cancelable=True)
+
+
+    def _start_compute_eye(self, records: Sequence[Dict[str, Any]], force: bool = False) -> None:
+        """Run eye-tracking / pupillometry for selected EyeRecordings videos on the background job slot."""
+        videos = [r for r in (records or []) if isinstance(r, dict) and (r.get("video_path") or r.get("path"))]
+        if not videos:
+            QMessageBox.warning(self, "Compute Eye", "No eye videos selected.")
+            return
+        if self._active_thread is not None:
+            QMessageBox.information(self, "Job In Progress", "Another background job is currently running. Wait for it to finish.")
+            return
+        n = len(videos)
+        job_label = f"Eye {videos[0].get('filename') or 'video'}" if n == 1 else f"Eye {n} videos"
+
+        def _work(progress: Callable[..., None]) -> Any:
+            from phoofflineeeganalysis.eye_video.pipeline import EyeCancelled
+
+            try:
+                return self.service.compute_eye_videos(videos, progress=progress, cancel_event=self._cancel_event, force=bool(force))
+            except EyeCancelled:
+                return None
+
+        def _done(result: Any) -> None:
+            if self._last_job_cancelled or result is None:
+                self.log(f"Eye compute cancelled ({n} video(s)).")
+            else:
+                n_failed = int(result.get("n_failed") or 0)
+                self.log(f"Eye compute finished: {n} video(s), {n_failed} failed, {result.get('n_intervals', 0)} interval(s) across {len(result.get('days') or {})} day(s).")
+                for day, day_res in (result.get("days") or {}).items():
+                    self.log(f"  {day}: {getattr(day_res, 'status', '?')} videos={getattr(day_res, 'n_videos', 0)} intervals={len(getattr(day_res, 'intervals', []))}")
+                ## END for day, day_res in (result.get("days") or {}).items()...
 
             self._schedule_catalog_refresh(full=True)
 

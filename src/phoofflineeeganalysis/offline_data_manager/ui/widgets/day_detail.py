@@ -36,10 +36,15 @@ from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTo
 from phoofflineeeganalysis.offline_data_manager.ui.sample_data import SAMPLE_ANCHOR_DAY, sample_day_records
 
 BEHAVIOR_VIDEO_CATEGORIES: Tuple[str, ...] = ("WebcamRecordings",)
+EYE_VIDEO_CATEGORIES: Tuple[str, ...] = ("EyeRecordings",)
 
 
 def is_behavior_video_record(rec: Optional[Dict[str, Any]]) -> bool:
     return isinstance(rec, dict) and rec.get("kind") == "video" and str(rec.get("category") or "") in BEHAVIOR_VIDEO_CATEGORIES
+
+
+def is_eye_video_record(rec: Optional[Dict[str, Any]]) -> bool:
+    return isinstance(rec, dict) and rec.get("kind") == "video" and str(rec.get("category") or "") in EYE_VIDEO_CATEGORIES
 
 
 def is_interaction_record(rec: Optional[Dict[str, Any]]) -> bool:
@@ -72,6 +77,8 @@ def day_record_chip_labels(record: Dict[str, Any]) -> List[str]:
         chips.append(f"Interaction: {record.get('interaction_status') or 'pending'}")
     if is_screen_desktop_record(record):
         chips.append(f"Screen: {record.get('screen_status') or 'pending'}")
+    if is_eye_video_record(record):
+        chips.append(f"Eye: {record.get('eye_status') or 'pending'}")
     binge_n = int(record.get("binge_n_intervals") or 0)
     if kind == "session" and binge_n > 0:
         chips.append(f"Binge: {binge_n}")
@@ -97,6 +104,7 @@ def _records_signature(records: Sequence[Dict[str, Any]]) -> Tuple:
                 rec.get("behavior_status"),
                 rec.get("interaction_status"),
                 rec.get("screen_status"),
+                rec.get("eye_status"),
                 rec.get("duration_sec"),
                 tuple(rec.get("streams") or ()),
                 rec.get("routine_name"),
@@ -263,6 +271,9 @@ class DayRecordRowWidget(QWidget):
         screen_chip = f"Screen: {record.get('screen_status') or 'pending'}" if is_screen_desktop_record(record) else None
         if screen_chip:
             chips.append(screen_chip)
+        eye_chip = f"Eye: {record.get('eye_status') or 'pending'}" if is_eye_video_record(record) else None
+        if eye_chip:
+            chips.append(eye_chip)
         binge_n = int(record.get("binge_n_intervals") or 0)
         binge_chip = f"Binge: {binge_n}" if kind == "session" and binge_n > 0 else None
         if binge_chip:
@@ -297,6 +308,9 @@ class DayRecordRowWidget(QWidget):
                 if screen_chip and chip_txt == screen_chip and record.get("screen_status"):
                     chip.setStyleSheet(DesignTokens.status_badge_qss(str(record.get("screen_status"))))
                     chip.setToolTip("Desktop screen recording (idle, window events, activity, frustration heuristic)")
+                if eye_chip and chip_txt == eye_chip and record.get("eye_status"):
+                    chip.setStyleSheet(DesignTokens.status_badge_qss(str(record.get("eye_status"))))
+                    chip.setToolTip("Eye camera pupillometry (mEYE + classical ellipse)")
                 if binge_chip and chip_txt == binge_chip:
                     chip.setToolTip("Binge epochs during the sleep period (IOGraph mouse or app focus)")
                 chip_row.addWidget(chip)
@@ -442,6 +456,7 @@ class DayDetailPanel(QFrame):
     computeBehaviorRequested = pyqtSignal(list, bool)  # (webcam video records, force recompute)
     computeInteractionRequested = pyqtSignal(list, bool)  # (interaction JSONL records, force recompute)
     computeScreenRequested = pyqtSignal(list, bool)  # (ddagrab desktop video records, force recompute)
+    computeEyeRequested = pyqtSignal(list, bool)  # (eye camera video records, force recompute)
     statusMessage = pyqtSignal(str, int)
 
     _TABS: Tuple[Tuple[str, str], ...] = (
@@ -544,6 +559,12 @@ class DayDetailPanel(QFrame):
         self.btn_compute_screen.setToolTip("LMB: Run screen analyses for selected desktop video(s), or all desktop videos in the selected day(s) if none selected\nShift+LMB: Force recompute")
         self.btn_compute_screen.clicked.connect(self._on_compute_screen_clicked)
         sec_row.addWidget(self.btn_compute_screen)
+
+        self.btn_compute_eye = QPushButton("Eye", self)
+        self.btn_compute_eye.setEnabled(False)
+        self.btn_compute_eye.setToolTip("LMB: Run eye tracking / pupillometry for selected eye video(s), or all eye videos in the selected day(s) if none selected\nShift+LMB: Force recompute")
+        self.btn_compute_eye.clicked.connect(self._on_compute_eye_clicked)
+        sec_row.addWidget(self.btn_compute_eye)
         root.addLayout(sec_row)
 
         cta_row = QHBoxLayout()
@@ -767,6 +788,27 @@ class DayDetailPanel(QFrame):
         self.computeScreenRequested.emit(list(targets), bool(QApplication.keyboardModifiers() & Qt.ShiftModifier))
 
 
+    def day_eye_video_records(self) -> List[Dict[str, Any]]:
+        return [r for r in self._all_records if is_eye_video_record(r)]
+
+
+    def eye_target_records(self) -> List[Dict[str, Any]]:
+        """Eye videos for pupillometry: selected eye rows, else all day eye videos when nothing is selected."""
+        sel = [r for r in self.selected_records() if is_eye_video_record(r)]
+        if sel:
+            return sel
+        if not self.selected_records():
+            return self.day_eye_video_records()
+        return []
+
+
+    def _on_compute_eye_clicked(self) -> None:
+        targets = self.eye_target_records()
+        if not targets:
+            return
+        self.computeEyeRequested.emit(list(targets), bool(QApplication.keyboardModifiers() & Qt.ShiftModifier))
+
+
     def compute_target_eeg_records(self) -> List[Dict[str, Any]]:
         """EEG sessions for Compute: explicit multi/single selection, else all day EEG when nothing is selected."""
         sel_eeg = self.selected_eeg_records()
@@ -896,6 +938,10 @@ class DayDetailPanel(QFrame):
         self.btn_compute_screen.setEnabled(len(screen_targets) >= 1 and not self._job_running)
         self.btn_compute_screen.setText(f"Screen ({len(screen_targets)})" if len(screen_targets) > 1 else "Screen")
 
+        eye_targets = self.eye_target_records()
+        self.btn_compute_eye.setEnabled(len(eye_targets) >= 1 and not self._job_running)
+        self.btn_compute_eye.setText(f"Eye ({len(eye_targets)})" if len(eye_targets) > 1 else "Eye")
+
         batch_targets = compute_targets
         self.btn_open_batch_lab.setEnabled(len(batch_targets) >= 1)
         if len(batch_targets) > 1:
@@ -994,6 +1040,7 @@ class DayDetailPanel(QFrame):
         self._add_behavior_actions(menu, rec)
         self._add_interaction_actions(menu, rec)
         self._add_screen_actions(menu, rec)
+        self._add_eye_actions(menu, rec)
 
         act_reveal = menu.addAction("Reveal in Explorer")
         act_reveal.triggered.connect(lambda _checked=False: self._reveal_record(rec))
@@ -1075,6 +1122,31 @@ class DayDetailPanel(QFrame):
             act_day = menu.addAction(f"Run Screen Analysis for All {sel_lbl} Desktop Videos ({len(day_videos)})")
             act_day.setEnabled(enabled)
             act_day.triggered.connect(lambda _checked=False, recs=list(day_videos): self.computeScreenRequested.emit(recs, False))
+            added = True
+        if added:
+            menu.addSeparator()
+
+
+    def _add_eye_actions(self, menu: QMenu, rec: Optional[Dict[str, Any]]) -> None:
+        sel_videos = [r for r in self.selected_records() if is_eye_video_record(r)]
+        target = sel_videos if (rec is not None and rec in sel_videos) else ([rec] if is_eye_video_record(rec) else [])
+        day_videos = self.day_eye_video_records()
+        enabled = not self._job_running
+        added = False
+        if target:
+            n_lbl = f" {len(target)} Videos" if len(target) > 1 else ""
+            act = menu.addAction(f"Run Eye Analysis{n_lbl}")
+            act.setEnabled(enabled)
+            act.triggered.connect(lambda _checked=False, recs=list(target): self.computeEyeRequested.emit(recs, False))
+            act_force = menu.addAction(f"Re-run Eye Analysis{n_lbl} (force)")
+            act_force.setEnabled(enabled)
+            act_force.triggered.connect(lambda _checked=False, recs=list(target): self.computeEyeRequested.emit(recs, True))
+            added = True
+        if len(day_videos) > len(target):
+            sel_lbl = "Selection" if len(self._current_days) > 1 else "Day"
+            act_day = menu.addAction(f"Run Eye Analysis for All {sel_lbl} Eye Videos ({len(day_videos)})")
+            act_day.setEnabled(enabled)
+            act_day.triggered.connect(lambda _checked=False, recs=list(day_videos): self.computeEyeRequested.emit(recs, False))
             added = True
         if added:
             menu.addSeparator()

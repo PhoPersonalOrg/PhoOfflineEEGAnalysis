@@ -30,6 +30,7 @@ from phoofflineeeganalysis.offline_data_manager.video_ingest_helpers import (
     exclusive_open_succeeds,
     format_hint_for_path,
     is_recording_complete,
+    is_usb_eyecam_filename,
     localize_naive_filename_datetime,
     parse_media_timestamp,
     probe_image_dimensions,
@@ -129,6 +130,29 @@ CREATE TABLE IF NOT EXISTS screen_results (
 );
 
 CREATE TABLE IF NOT EXISTS screen_days (
+    day TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    n_videos INTEGER,
+    n_intervals INTEGER,
+    summary_json TEXT,
+    detectors_json TEXT,
+    day_dir TEXT,
+    computed_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eye_results (
+    video_path TEXT PRIMARY KEY,
+    feature_key TEXT,
+    status TEXT NOT NULL,
+    extractors_json TEXT,
+    n_frames INTEGER,
+    feature_dir TEXT,
+    computed_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eye_days (
     day TEXT PRIMARY KEY,
     status TEXT NOT NULL,
     n_videos INTEGER,
@@ -708,9 +732,10 @@ class MediaCatalog:
                     height_i = int(height) if height is not None and pd.notna(height) else None
                     size_i = int(file_size) if file_size is not None and pd.notna(file_size) else None
 
+                    category = "EyeRecordings" if is_usb_eyecam_filename(path) else spec.category
                     self.upsert_video(
                         video_path=path,
-                        category=spec.category,
+                        category=category,
                         media_kind="video",
                         source_root=root,
                         start_datetime=start_dt if isinstance(start_dt, datetime) else None,
@@ -823,6 +848,7 @@ class MediaCatalog:
             ## END for path in _iter_non_video_files(...)...
         ## END for spec in specs...
 
+        recategorized = self.recategorize_usb_eyecam()
         return {
             "sources": len(specs),
             "found": found,
@@ -833,7 +859,25 @@ class MediaCatalog:
             "upserted_screenshot": by_kind.get("screenshot", 0),
             "upserted_audio": by_kind.get("audio", 0),
             "upserted_events": by_kind.get("events", 0),
+            "recategorized_usb_eyecam": recategorized,
         }
+
+
+    def recategorize_usb_eyecam(self) -> int:
+        """Retag catalog rows whose filenames are USB EyeCam clips as ``EyeRecordings``."""
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    """
+                    UPDATE videos
+                    SET category = 'EyeRecordings', updated_at = ?
+                    WHERE category != 'EyeRecordings'
+                      AND (filename LIKE 'CAM_epocXEyeCamUSB_%' OR stem LIKE 'CAM_epocXEyeCamUSB_%')
+                    """,
+                    (_utc_now_iso(),),
+                )
+                conn.commit()
+                return int(cur.rowcount or 0)
 
 
     def load_videos_df(self, parse_datetimes: bool = True, localize_naive: bool = False) -> pd.DataFrame:
@@ -1142,6 +1186,56 @@ class MediaCatalog:
         with self._lock:
             with self._connect() as conn:
                 return pd.read_sql_query("SELECT * FROM screen_days ORDER BY day DESC", conn)
+
+
+    def upsert_eye_result(self, *, video_path: Union[str, Path], status: str, feature_key: Optional[str] = None, extractors_json: Optional[str] = None, n_frames: Optional[int] = None, feature_dir: Optional[Union[str, Path]] = None, error: Optional[str] = None) -> None:
+        """Record per-video eye-tracking / pupillometry feature extraction status."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO eye_results (video_path, feature_key, status, extractors_json, n_frames, feature_dir, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(video_path) DO UPDATE SET
+                        feature_key = excluded.feature_key, status = excluded.status, extractors_json = excluded.extractors_json,
+                        n_frames = excluded.n_frames, feature_dir = excluded.feature_dir, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(Path(video_path).resolve()), feature_key, status, extractors_json, n_frames, str(feature_dir) if feature_dir is not None else None, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_eye_results_df(self, video_paths: Optional[Sequence[Union[str, Path]]] = None) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                df = pd.read_sql_query("SELECT * FROM eye_results", conn)
+        if video_paths is not None and not df.empty:
+            wanted = {str(Path(p).resolve()) for p in video_paths}
+            df = df.loc[df["video_path"].isin(wanted)].copy()
+        return df
+
+
+    def upsert_eye_day(self, *, day: str, status: str, n_videos: Optional[int] = None, n_intervals: Optional[int] = None, summary_json: Optional[str] = None, detectors_json: Optional[str] = None, day_dir: Optional[Union[str, Path]] = None, error: Optional[str] = None) -> None:
+        """Record per-local-day eye detection status."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO eye_days (day, status, n_videos, n_intervals, summary_json, detectors_json, day_dir, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(day) DO UPDATE SET
+                        status = excluded.status, n_videos = excluded.n_videos, n_intervals = excluded.n_intervals, summary_json = excluded.summary_json,
+                        detectors_json = excluded.detectors_json, day_dir = excluded.day_dir, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(day), status, n_videos, n_intervals, summary_json, detectors_json, str(day_dir) if day_dir is not None else None, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_eye_days_df(self) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                return pd.read_sql_query("SELECT * FROM eye_days ORDER BY day DESC", conn)
 
 
     def recompute_duplicates(self, duration_tol_sec: float = DEFAULT_DURATION_TOL_SEC) -> Dict[str, int]:
