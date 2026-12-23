@@ -16,11 +16,14 @@ def test_usb_and_eyetrackvr_filename_hints() -> None:
     usb = Path("CAM_epocXEyeCamUSB_2026-06-21T163830.mkv")
     etvr = Path("2024-09-16 18-32-07.mkv")
     cam = Path("CAM_2026-06-21T084851.mkv")
+    screen = Path("2023-06-12_17-32-51.mkv")
     assert is_usb_eyecam_filename(usb)
     assert is_eyetrackvr_filename(etvr)
+    assert not is_eyetrackvr_filename(screen)
     assert format_hint_for_path(usb) == "epocx_eyecam"
     assert format_hint_for_path(etvr) == "eyetrackvr"
     assert format_hint_for_path(cam) == "cam"
+    assert format_hint_for_path(screen) != "eyetrackvr"
     assert camera_kind_for(usb, width=640, height=480) == "usb_eyecam"
     assert camera_kind_for(etvr, width=176, height=176) == "ir_crop_176"
 
@@ -42,12 +45,13 @@ def test_parse_tf_tensor_and_pupil_csv(tmp_path: Path) -> None:
     assert pupil_csv_path_for(tmp_path / "2024-09-16 18-32-07.mkv").name == "2024-09-16 18-32-07_pupil.csv"
 
 
-def _write_tiny_video(path: Path) -> None:
+def _write_tiny_video(path: Path, size: tuple = (64, 48)) -> None:
     cv2 = pytest.importorskip("cv2")
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (64, 48))
+    w, h = size
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (w, h))
     if not writer.isOpened():
         pytest.skip("cv2.VideoWriter unavailable")
-    frame = np.zeros((48, 64, 3), dtype=np.uint8)
+    frame = np.zeros((h, w, 3), dtype=np.uint8)
     writer.write(frame)
     writer.release()
 
@@ -63,3 +67,17 @@ def test_usb_eyecam_ingest_recategorized_as_eye_recordings(tmp_path: Path) -> No
     assert len(df) == 1
     assert df.iloc[0]["category"] == "EyeRecordings"
     assert df.iloc[0]["format_hint"] == "epocx_eyecam"
+
+
+def test_176_crop_in_webcam_folder_recategorized_as_eye_recordings(tmp_path: Path) -> None:
+    webcam = tmp_path / "WebcamRecordings"
+    webcam.mkdir()
+    video = webcam / "2024-09-04 11-35-54.avi"
+    _write_tiny_video(video, size=(176, 176))
+    catalog = MediaCatalog(tmp_path / "video_catalog.sqlite")
+    catalog.discover_and_upsert([SourceSpec(category="WebcamRecordings", path=webcam, recursive=False)], skip_incomplete=False, min_age_s=0.0)
+    df = catalog.load_videos_df(parse_datetimes=False)
+    assert len(df) == 1
+    assert df.iloc[0]["category"] == "EyeRecordings"
+    assert int(df.iloc[0]["width"]) == 176
+    assert int(df.iloc[0]["height"]) == 176

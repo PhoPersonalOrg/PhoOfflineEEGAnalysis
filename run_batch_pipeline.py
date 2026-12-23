@@ -556,7 +556,7 @@ def build_parser() -> argparse.ArgumentParser:
 	win.add_argument("--end", default=None, help="Last local day YYYY-MM-DD (default today)")
 	win.add_argument("--timezone", default=DEFAULT_TIMEZONE, help="IANA timezone for local dates")
 	win.add_argument("--outputs-root", default=None, help="Analysis outputs root (default: main_analyze_run.outputs_root_folder)")
-	win.add_argument("--force", action="store_true", help="Recompute/re-ingest even when cached (backfill, media, behavior, screen, transcripts export)")
+	win.add_argument("--force", action="store_true", help="Recompute/re-ingest even when cached (backfill, media, behavior, screen, interaction, eye, transcripts export)")
 	comp = common.add_argument_group("eeg compute")
 	comp.add_argument("--min-size-mb", type=float, default=2.0, help="Skip XDFs smaller than this (default 2 MB)")
 	comp.add_argument("--limit", type=int, default=None, help="Compute at most N sessions (newest first)")
@@ -593,7 +593,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 	p_all = sub.add_parser("all", parents=[common], help=f"Run steps in order (default: {','.join(DEFAULT_ALL_STEPS)})")
 	p_all.add_argument("--steps", default=",".join(DEFAULT_ALL_STEPS), help="Comma-separated steps to run")
-	p_all.add_argument("--also", default="", help=f"Extra steps to add (e.g. transcribe,transcripts-lsl,behavior,screen)")
+	p_all.add_argument("--also", default="", help=f"Extra steps to add (e.g. transcribe,transcripts-lsl,behavior,screen,interaction,eye)")
 	p_all.add_argument("--skip", default="", help="Steps to remove")
 	p_all.add_argument("--stop-on-error", action="store_true", help="Abort the chain at the first failing step")
 	p_cc = sub.add_parser("clear-cache", parents=[common], help="Delete cached cohort results (forces recompute of analyses)")

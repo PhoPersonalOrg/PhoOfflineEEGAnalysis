@@ -42,6 +42,7 @@ output/video_catalog.sqlite
 output/session_catalog/sessions.sqlite
 
 output/behavior_video/
+output/eye_video/
 output/screen_recording/
 output/screen_recording_cache/
 output/analyze_run_outputs/
