@@ -42,6 +42,8 @@ output/video_catalog.sqlite
 output/session_catalog/sessions.sqlite
 
 output/behavior_video/
+output/screen_recording/
+output/screen_recording_cache/
 .cursor/hooks/state/continual-learning.json
 .cursor/hooks/state/continual-learning-index.json
 
