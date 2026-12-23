@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Union
 
 import pandas as pd
 from PyQt5.QtCore import QObject, Qt, QThread, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QIcon, QPalette
+from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import (
     QAction,
     QApplication,
@@ -236,12 +236,10 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             self.setWindowIcon(icon)
         self.resize(1440, 900)
         self.setFont(DesignTokens.ui_font(10))
-        palette = self.palette()
-        text = QColor(DesignTokens.Colors.TEXT_PRIMARY)
-        palette.setColor(QPalette.WindowText, text)
-        palette.setColor(QPalette.Text, text)
-        palette.setColor(QPalette.ButtonText, text)
-        self.setPalette(palette)
+        app = QApplication.instance()
+        if app is not None:
+            DesignTokens.apply_dark_palette(app)
+        DesignTokens.apply_dark_palette(self)
         self.setStyleSheet(DesignTokens.app_stylesheet(restyle_every_widget=False))
 
         self._active_thread: Optional[QThread] = None
@@ -1333,6 +1331,7 @@ def launch_offline_data_manager(paths: Optional[AppPaths] = None, config_yaml: O
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PhoOfflineEEGAnalysis.OfflineDataManager")
         app = QApplication(sys.argv)
         created_app = True
+    DesignTokens.apply_dark_palette(app)
 
     icon = load_app_icon()
     if not icon.isNull():

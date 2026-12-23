@@ -98,6 +98,7 @@ class ComputationOptionsDialog(QDialog):
 
         form = QFormLayout()
         form.setSpacing(DesignTokens.Spacing.MD)
+        DesignTokens.configure_form_layout(form)
         root.addLayout(form)
 
         self.write_fif_check = QCheckBox("Write final merged EEG FIF", self)

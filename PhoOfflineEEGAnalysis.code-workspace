@@ -29,10 +29,6 @@
 			"path": "../NeuroPy"
 		},
 		{
-			"name": "stream_viewer",
-			"path": "../stream_viewer"
-		},
-		{
 			"name": "whisper-timestamped",
 			"path": "../whisper-timestamped"
 		},
@@ -63,6 +59,12 @@
 		{
 			"name": "IOGraph",
 			"path": "../IOGraph"
+		},
+		{
+			"path": "../pho-behavioral-server"
+		},
+		{
+			"path": "../flutter_lsl_timeline"
 		}
 	],
 	"settings": {
@@ -149,7 +151,6 @@
 	},
 	"extensions": {
 		"recommendations": [
-			"jkearins.action-buttons-ext",
 			"fabervi.cursor-sync"
 		]
 	}

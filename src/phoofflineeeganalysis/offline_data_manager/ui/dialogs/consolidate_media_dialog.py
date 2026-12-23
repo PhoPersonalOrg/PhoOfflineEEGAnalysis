@@ -38,6 +38,7 @@ class ConsolidateMediaDialog(QDialog):
         root.setSpacing(DesignTokens.Spacing.MD)
 
         form = QFormLayout()
+        DesignTokens.configure_form_layout(form)
         dest_row = QHBoxLayout()
         self.dest_edit = QLineEdit(default_dest.as_posix() if default_dest is not None else "", self)
         self.dest_edit.textChanged.connect(self._refresh_summary)

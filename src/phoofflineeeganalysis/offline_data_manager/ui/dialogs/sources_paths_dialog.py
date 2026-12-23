@@ -292,6 +292,7 @@ class SourcesPathsDialog(QDialog):
         lay.addWidget(title)
 
         form = QFormLayout()
+        DesignTokens.configure_form_layout(form)
         lay.addLayout(form)
 
         self.session_db_edit = self._make_path_row(form, "Session catalog SQLite (optional):", self._base_paths.session_catalog_path, is_dir=False)

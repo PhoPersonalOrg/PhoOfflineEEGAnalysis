@@ -46,6 +46,7 @@ class ProcessSessionsDialog(QDialog):
         root.addWidget(subtitle)
 
         form = QFormLayout()
+        DesignTokens.configure_form_layout(form)
         root.addLayout(form)
 
         self.n_recent_spin = QSpinBox(self)

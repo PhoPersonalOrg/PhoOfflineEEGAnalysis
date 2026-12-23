@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QDialog
+from PyQt5.QtWidgets import QApplication, QDialog, QFormLayout
 
 from phoofflineeeganalysis.offline_data_manager.ui.dialogs import (
     ComputationOptionsDialog,
@@ -86,6 +86,22 @@ def test_dialogs_roundtrip_params(tmp_path: Path) -> None:
     svc = build_populated_sample_service(tmp_path)
 
     src_dlg = SourcesPathsDialog(service=svc)
+    src_dlg.resize(1020, 830)
+    src_dlg.show()
+    app.processEvents()
+    path_edits = [src_dlg.session_db_edit, src_dlg.media_db_edit, src_dlg.media_yaml_edit, src_dlg.pickled_edit, src_dlg.consolidate_dest_edit]
+    forms = src_dlg.findChildren(QFormLayout)
+    assert forms, "Sources dialog should lay out path rows in QFormLayout"
+    for form in forms:
+        assert form.fieldGrowthPolicy() == QFormLayout.AllNonFixedFieldsGrow
+        assert int(form.formAlignment()) & int(Qt.AlignLeft)
+    ## END for form in forms...
+    for edit in path_edits:
+        assert edit.width() > 400, f"path edit stayed narrow: {edit.width()}px"
+        x = edit.mapTo(src_dlg, edit.rect().topLeft()).x()
+        # Windows form labels can exceed 420px; still require the field to start left of center.
+        assert x < int(src_dlg.width() * 0.6), f"path edit not left-aligned: x={x}px"
+    ## END for edit in path_edits...
     res = src_dlg.build_result()
     assert len(res["paths"].lab_recorder_dirs) == 2
     assert len(res["media_specs"]) == 5
