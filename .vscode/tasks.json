@@ -128,6 +128,28 @@
 			"problemMatcher": []
 		},
 		{
+			"label": "Windows Offline Timeline",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"${workspaceFolder:PhoOfflineEEGAnalysis}/../flutter_lsl_timeline/scripts/launch_windows_offline_timeline.ps1"
+			],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}/../flutter_lsl_timeline"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": [],
+			"isBackground": true
+		},
+		{
 			"label": "Eye Video",
 			"type": "process",
 			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
