@@ -48,6 +48,7 @@ from phoofflineeeganalysis.analysis.app_paths import AppPaths, default_repo_root
 from phoofflineeeganalysis.analysis.session_catalog import SessionCatalog, get_or_create_catalog
 from phoofflineeeganalysis.analysis.UI.CustomCalendarWidget import CalendarDatasource, SessionCalendarPanel
 from phoofflineeeganalysis.analysis.video_catalog import VideoCatalog, load_source_specs
+from phoofflineeeganalysis.offline_data_manager.media_catalog import sources_yaml_available
 
 
 class _CallableWorker(QObject):
@@ -628,7 +629,7 @@ class OfflineAnalysisManagerWindow(QMainWindow):
 
     def on_video_ingest(self) -> None:
         sources_yaml = self.paths.video_sources_yaml
-        if not sources_yaml.exists():
+        if not sources_yaml_available(sources_yaml):
             QMessageBox.warning(self, "Video Ingest", f"Video sources YAML not found:\n{sources_yaml}")
             return
         catalog = VideoCatalog(self.paths.video_catalog_path)
@@ -687,7 +688,7 @@ class OfflineAnalysisManagerWindow(QMainWindow):
 
     def on_video_consolidate(self) -> None:
         default_dest: Optional[Path] = None
-        if self.paths.video_sources_yaml.exists():
+        if sources_yaml_available(self.paths.video_sources_yaml):
             try:
                 _specs, default_dest = load_source_specs(self.paths.video_sources_yaml)
             except Exception:

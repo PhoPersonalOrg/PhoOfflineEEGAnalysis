@@ -28,6 +28,7 @@ from PyQt5.QtWidgets import (
 )
 
 from phoofflineeeganalysis.offline_data_manager.app_paths import AppPaths
+from phoofflineeeganalysis.offline_data_manager.media_catalog import local_sources_yaml_path, sources_yaml_available
 from phoofflineeeganalysis.offline_data_manager.media_modalities import ALL_MODALITY_KEYS
 from phoofflineeeganalysis.offline_data_manager.service import OfflineDataManagerService
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
@@ -1226,7 +1227,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
 
     def on_ingest_media(self) -> None:
         sources_yaml = self.paths.media_sources_yaml
-        if not sources_yaml.exists():
+        if not sources_yaml_available(sources_yaml):
             QMessageBox.warning(self, "Ingest Media Metadata", f"Media sources YAML not found:\n{sources_yaml}")
             return
 
@@ -1297,7 +1298,7 @@ class PhoOfflineDataManagerWindow(QMainWindow):
             media_specs=res["media_specs"],
             consolidate_dest=res["consolidate_dest"],
         )
-        self.log(f"Saved local path overrides to {saved.as_posix()} and media sources to {self.paths.media_sources_yaml.as_posix()}")
+        self.log(f"Saved local path overrides to {saved.as_posix()} and media sources to {local_sources_yaml_path(self.paths.media_sources_yaml).as_posix()}")
         self.reload_catalogs()
 
 

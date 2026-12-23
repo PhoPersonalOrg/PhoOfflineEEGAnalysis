@@ -205,6 +205,20 @@ def default_sources_yaml_path(project_root: Optional[Path] = None) -> Path:
     return candidates[0]
 
 
+def local_sources_yaml_path(sources_yaml: Union[str, Path]) -> Path:
+    """Return the gitignored machine-local sibling of *sources_yaml* (``*.local.yaml``)."""
+    path = Path(sources_yaml)
+    if path.name.endswith(".local.yaml"):
+        return path
+    return path.with_name(f"{path.stem}.local.yaml")
+
+
+def sources_yaml_available(sources_yaml: Union[str, Path]) -> bool:
+    """True when the committed sources YAML or its machine-local overlay exists."""
+    path = Path(sources_yaml)
+    return path.exists() or local_sources_yaml_path(path).exists()
+
+
 def _parse_scalar(raw: str) -> Any:
     text = raw.strip()
     if text.startswith('"') and text.endswith('"'):
@@ -319,11 +333,12 @@ def _quote_yaml_str(val: str) -> str:
 
 
 def save_source_specs(specs: Sequence[SourceSpec], *, dest_root: Optional[Union[str, Path]] = None, sources_yaml: Optional[Union[str, Path]] = None) -> Path:
-    """Serialize *specs* and *dest_root* into a ``media_sources.yaml``-shaped YAML file."""
-    target = Path(sources_yaml) if sources_yaml is not None else default_sources_yaml_path()
-    if dest_root is None and target.exists():
+    """Serialize *specs* and *dest_root* into the machine-local ``*.local.yaml`` overlay."""
+    base_target = Path(sources_yaml) if sources_yaml is not None else default_sources_yaml_path()
+    target = local_sources_yaml_path(base_target)
+    if dest_root is None and sources_yaml_available(base_target):
         try:
-            _existing, existing_dest = load_source_specs(target)
+            _existing, existing_dest = load_source_specs(base_target)
             dest_root = existing_dest
         except Exception:
             dest_root = DEFAULT_CONSOLIDATE_ROOT
@@ -385,9 +400,19 @@ def save_source_specs(specs: Sequence[SourceSpec], *, dest_root: Optional[Union[
 
 
 def load_source_specs(sources_yaml: Optional[Union[str, Path]] = None) -> Tuple[List[SourceSpec], Path]:
-    """Load SourceSpec list and consolidate dest_root from YAML."""
+    """Load SourceSpec list and consolidate dest_root from YAML, overlaying sibling ``*.local.yaml`` when present."""
     path = Path(sources_yaml) if sources_yaml is not None else default_sources_yaml_path()
-    data = _load_yaml(path)
+    data = _load_yaml(path) if path.exists() else {}
+    local_path = local_sources_yaml_path(path)
+    if local_path.exists() and local_path.resolve() != path.resolve():
+        local_data = _load_yaml(local_path)
+        local_categories = local_data.get("categories")
+        if local_categories:
+            data["categories"] = local_categories
+        local_dest = (local_data.get("consolidate") or {}).get("dest_root")
+        if local_dest:
+            data.setdefault("consolidate", {})
+            data["consolidate"]["dest_root"] = local_dest
     categories = data.get("categories") or {}
     specs: List[SourceSpec] = []
     for category, entries in categories.items():
@@ -1349,6 +1374,8 @@ __all__ = [
     "default_media_catalog_path",
     "default_video_catalog_path",
     "default_sources_yaml_path",
+    "local_sources_yaml_path",
+    "sources_yaml_available",
     "load_source_specs",
     "save_source_specs",
 ]

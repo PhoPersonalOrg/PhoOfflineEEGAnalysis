@@ -18,7 +18,7 @@ phoofflineeeganalysis --legacy-ui
 
 ## Path & Multimodal Source Configuration (`AppPaths`)
 
-Committed defaults live in `config/offline_data_manager/paths.yaml` and `config/offline_data_manager/media_sources.yaml` (with automatic fallback to legacy `config/offline_analysis_paths.yaml` and `config/video_sources.yaml`). Machine-specific overrides are stored in gitignored `config/offline_data_manager/paths.local.yaml` (or edited in-app via **Sources & Paths...**), and can also be overridden via environment variables:
+Committed defaults live in `config/offline_data_manager/paths.yaml` and `config/offline_data_manager/media_sources.yaml` (with automatic fallback to legacy `config/offline_analysis_paths.yaml` and `config/video_sources.yaml`). Machine-specific overrides are stored in gitignored `config/offline_data_manager/paths.local.yaml` and `config/offline_data_manager/media_sources.local.yaml` (or edited in-app via **Sources & Paths...**), and can also be overridden via environment variables:
 
 - `PHO_LAB_RECORDER_DIRS` (`os.pathsep`-separated list)
 - `PHO_PICKLED_DATA_PATH`

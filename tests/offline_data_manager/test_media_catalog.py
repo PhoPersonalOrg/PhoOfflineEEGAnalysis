@@ -13,6 +13,7 @@ from phoofflineeeganalysis.offline_data_manager.media_catalog import (
     SourceSpec,
     VideoCatalog,
     load_source_specs,
+    local_sources_yaml_path,
     save_source_specs,
 )
 
@@ -133,3 +134,20 @@ def test_media_catalog_screenshot_and_audio_discover_exclude_and_filters(tmp_pat
     wav_rows = cal_audio[cal_audio["filename"].str.endswith(".wav")]
     assert len(wav_rows) == 1
     assert abs(float(wav_rows.iloc[0]["duration_sec"]) - 3.0) < 0.05
+
+
+def test_media_sources_local_overlay_does_not_rewrite_committed_yaml(tmp_path: Path) -> None:
+    committed = tmp_path / "media_sources.yaml"
+    committed.write_text("categories: {}\nconsolidate:\n  dest_root: H:/COMMITTED\n", encoding="utf-8")
+    local_root = tmp_path / "APOGEE_CAM"
+    local_root.mkdir()
+    specs = [SourceSpec(category="WebcamRecordings", path=local_root, recursive=False)]
+
+    saved = save_source_specs(specs, dest_root=tmp_path / "LOCAL_DEST", sources_yaml=committed)
+    assert saved == local_sources_yaml_path(committed)
+    assert committed.read_text(encoding="utf-8") == "categories: {}\nconsolidate:\n  dest_root: H:/COMMITTED\n"
+
+    loaded_specs, loaded_dest = load_source_specs(committed)
+    assert len(loaded_specs) == 1
+    assert loaded_specs[0].path == local_root
+    assert loaded_dest == tmp_path / "LOCAL_DEST"

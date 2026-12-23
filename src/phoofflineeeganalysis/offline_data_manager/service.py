@@ -18,6 +18,7 @@ from phoofflineeeganalysis.offline_data_manager.media_catalog import (
     SourceSpec,
     load_source_specs,
     save_source_specs,
+    sources_yaml_available,
 )
 from phoofflineeeganalysis.offline_data_manager.media_modalities import (
     MEDIA_CATEGORIES,
@@ -152,7 +153,7 @@ class OfflineDataManagerService:
 
     def load_media_source_specs(self) -> Tuple[List[SourceSpec], Path]:
         """Return ``(specs, consolidate_dest_root)`` from the configured media sources YAML."""
-        if self.paths.media_sources_yaml.exists():
+        if sources_yaml_available(self.paths.media_sources_yaml):
             return load_source_specs(self.paths.media_sources_yaml)
         return [], DEFAULT_CONSOLIDATE_ROOT
 
@@ -248,7 +249,7 @@ class OfflineDataManagerService:
     def consolidate_media(self, dest_root: Optional[Union[str, Path]] = None, *, dry_run: bool = True, only_canonical: bool = True, progress: Optional[Callable[..., None]] = None) -> Dict[str, int]:
         """Copy canonical media files into ``{dest_root}/{category}/``."""
         resolved_dest: Optional[Path] = Path(dest_root) if dest_root is not None else None
-        if resolved_dest is None and self.paths.media_sources_yaml.exists():
+        if resolved_dest is None and sources_yaml_available(self.paths.media_sources_yaml):
             _specs, resolved_dest = load_source_specs(self.paths.media_sources_yaml)
         if progress is not None:
             progress(f"Consolidating canonical media -> {resolved_dest} (dry_run={dry_run})...")
