@@ -8,9 +8,9 @@ Usage (PowerShell, from the repo root):
     uv run --frozen python run_batch_pipeline.py run --days 120 --analysis weekday_linear_trend
     uv run --frozen python run_batch_pipeline.py transcripts-db --transcript-db "$env:OneDrive\\Transcripts\\transcripts.sqlite"
     uv run --frozen python run_batch_pipeline.py all --days 120
-    uv run --frozen python run_batch_pipeline.py all --days 120 --also transcribe,transcripts-lsl,behavior,screen --transcribe-format REC_continuous_video_recorder --transcript-recordings-dir "M:\\ScreenRecordings\\EyeTrackerVR_Recordings"
+    uv run --frozen python run_batch_pipeline.py all --days 120 --also transcribe,transcripts-lsl --transcribe-format REC_continuous_video_recorder --transcript-recordings-dir "M:\\ScreenRecordings\\EyeTrackerVR_Recordings"
 
-Steps (in ``all`` order): discover, media, transcribe*, transcripts-lsl*, transcripts-db, backfill, compute, binge, behavior*, screen*, interaction*, eye*, run   (* = opt-in via --also)
+Steps (in ``all`` order): discover, media, transcribe*, transcripts-lsl*, transcripts-db, backfill, compute, binge, behavior, screen, interaction, eye, run   (* = opt-in via --also)
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from phoofflineeeganalysis.offline_data_manager.session_catalog import SessionCa
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_WHISPER_REPO = REPO_ROOT.parent / "whisper-timestamped"
 ALL_STEPS = ["discover", "media", "transcribe", "transcripts-lsl", "transcripts-db", "backfill", "compute", "binge", "behavior", "screen", "interaction", "eye", "run"]
-DEFAULT_ALL_STEPS = ["discover", "media", "transcripts-db", "backfill", "compute", "binge", "run"]
+DEFAULT_ALL_STEPS = ["discover", "media", "transcripts-db", "backfill", "compute", "binge", "behavior", "screen", "interaction", "eye", "run"]
 MATCH_TOLERANCE_S = 120.0
 # Outputs the summary row + NPZ read. Already-complete sessions skip the graph and yield an empty result, so these are
 # forced into the run list (served from the disk node cache when present, so this is cheap).
@@ -593,7 +593,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 	p_all = sub.add_parser("all", parents=[common], help=f"Run steps in order (default: {','.join(DEFAULT_ALL_STEPS)})")
 	p_all.add_argument("--steps", default=",".join(DEFAULT_ALL_STEPS), help="Comma-separated steps to run")
-	p_all.add_argument("--also", default="", help=f"Extra steps to add (e.g. transcribe,transcripts-lsl,behavior,screen,interaction,eye)")
+	p_all.add_argument("--also", default="", help="Extra steps to add (e.g. transcribe,transcripts-lsl)")
 	p_all.add_argument("--skip", default="", help="Steps to remove")
 	p_all.add_argument("--stop-on-error", action="store_true", help="Abort the chain at the first failing step")
 	p_cc = sub.add_parser("clear-cache", parents=[common], help="Delete cached cohort results (forces recompute of analyses)")
