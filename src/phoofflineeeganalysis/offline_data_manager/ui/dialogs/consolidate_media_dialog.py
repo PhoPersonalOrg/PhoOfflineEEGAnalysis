@@ -72,6 +72,7 @@ class ConsolidateMediaDialog(QDialog):
         root.addLayout(btn_row)
 
         self._refresh_summary()
+        DesignTokens.fit_widget_buttons(self)
 
 
     def _browse_dest(self) -> None:

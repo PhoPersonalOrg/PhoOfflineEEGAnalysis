@@ -117,6 +117,7 @@ class ProcessSessionsDialog(QDialog):
         self.btn_process.clicked.connect(self.accept)
         btn_row.addWidget(self.btn_process)
         root.addLayout(btn_row)
+        DesignTokens.fit_widget_buttons(self)
 
 
     def _on_filter_changed(self, text: str) -> None:

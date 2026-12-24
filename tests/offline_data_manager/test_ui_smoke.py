@@ -102,6 +102,24 @@ def test_dialogs_roundtrip_params(tmp_path: Path) -> None:
         # Windows form labels can exceed 420px; still require the field to start left of center.
         assert x < int(src_dlg.width() * 0.6), f"path edit not left-aligned: x={x}px"
     ## END for edit in path_edits...
+    src_dlg.session_db_edit.setText("")
+    deadline = time.time() + 4.0
+    while time.time() < deadline:
+        app.processEvents()
+        media_ready = src_dlg.media_db_edit.path_status() == "ok"
+        session_empty = src_dlg.session_db_edit.path_status() == "empty"
+        if media_ready and session_empty:
+            break
+        time.sleep(0.02)
+    assert src_dlg.session_db_edit.path_status() == "empty"
+    assert src_dlg.media_db_edit.path_status() == "ok"
+    lab_edit = src_dlg.lab_table.cellWidget(0, 1)
+    assert lab_edit is not None
+    lab_deadline = time.time() + 4.0
+    while time.time() < lab_deadline and lab_edit.path_status() not in ("ok", "inaccessible"):
+        app.processEvents()
+        time.sleep(0.02)
+    assert lab_edit.path_status() == "ok"
     res = src_dlg.build_result()
     assert len(res["paths"].lab_recorder_dirs) == 2
     assert len(res["media_specs"]) == 5
