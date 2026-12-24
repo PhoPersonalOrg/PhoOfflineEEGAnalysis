@@ -20,3 +20,4 @@
 - Recorder filename datetimes are local wall-clock time while XDF times are real UTC; the calendar uses naive-as-UTC day keys (`MediaCatalog.load_videos_df` has opt-in `localize_naive`).
 - FlutterEpocEEG app sessions live under `E:\Dropbox (Personal)\Apps\FlutterEpocEEG\EmotivSessions\session_<local-datetime>\recording.xdf`; every file is named `recording.xdf`, so anything keyed by bare XDF filename collides (key by full path or meas_date instead).
 - The analysis artifact folder used on this machine is `F:\FastSwap\Databases\AnalysisData\MNE_preprocessed\PICKLED_COLLECTION`.
+- LAN clients query pho-behavioral-server at `http://127.0.0.1:8770`; agents use pho-behavioral-mcp at `http://127.0.0.1:8765/mcp`. Start both with `scripts/launch_behavioral_servers.ps1`. Demo queries, explicit compute, and compute-as-needed with `scripts/demo_behavioral_servers.py`.
