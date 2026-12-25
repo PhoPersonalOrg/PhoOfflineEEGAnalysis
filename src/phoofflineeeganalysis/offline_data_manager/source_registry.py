@@ -14,6 +14,7 @@ from phoofflineeeganalysis.offline_data_manager.media_catalog import (
     SourceSpec,
     load_source_specs,
     save_source_specs,
+    sources_yaml_available,
 )
 from phoofflineeeganalysis.offline_data_manager.media_modalities import extensions_for_category, media_kind_for_category
 from phoofflineeeganalysis.offline_data_manager.session_catalog import SessionCatalog
@@ -115,7 +116,7 @@ def list_sources(app_paths: AppPaths, *, session_catalog: Optional[SessionCatalo
     ## END for lab_dir in app_paths.lab_recorder_dirs...
 
     specs: List[SourceSpec] = []
-    if app_paths.media_sources_yaml.exists():
+    if sources_yaml_available(app_paths.media_sources_yaml):
         try:
             specs, _dest = load_source_specs(app_paths.media_sources_yaml)
         except Exception:
@@ -166,7 +167,7 @@ def remove_lab_dir(app_paths: AppPaths, folder: Union[str, Path], *, save_path: 
 
 
 def _load_or_empty_specs(sources_yaml: Path) -> tuple[List[SourceSpec], Path]:
-    if sources_yaml.exists():
+    if sources_yaml_available(sources_yaml):
         return load_source_specs(sources_yaml)
     return [], DEFAULT_CONSOLIDATE_ROOT
 

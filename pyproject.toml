@@ -92,6 +92,8 @@ dependencies = [
     "pandas>=2.2.0",
     "pyyaml>=6.0",
     "pyqtgraph>=0.13.0",
+    "av>=12.0",
+    "onnxruntime>=1.32.0",
 ]
 
 [project.scripts]
@@ -99,6 +101,8 @@ phoofflineeeganalysis = "phoofflineeeganalysis:main"
 pho-video-catalog = "phoofflineeeganalysis.video_catalog_cli:main"
 pho-behavior-video = "phoofflineeeganalysis.behavior_video_cli:main"
 pho-interaction-events = "phoofflineeeganalysis.interaction_events_cli:main"
+pho-screen-recording = "phoofflineeeganalysis.screen_recording_cli:main"
+pho-eye-video = "phoofflineeeganalysis.eye_video_cli:main"
 
 [project.optional-dependencies]
 behavior-video = [

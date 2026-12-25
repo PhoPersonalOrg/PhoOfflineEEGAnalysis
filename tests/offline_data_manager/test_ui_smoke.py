@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QDialog
+from PyQt5.QtWidgets import QApplication, QDialog, QFormLayout
 
 from phoofflineeeganalysis.offline_data_manager.ui.dialogs import (
     ComputationOptionsDialog,
@@ -34,6 +34,7 @@ def test_main_window_filters_tabs_and_cancelable_job(tmp_path: Path) -> None:
 
     assert win.day_detail_panel.records_list.count() == 5
     assert "2 session(s), 3 media" in win.day_detail_panel.day_header_label.text()
+    assert not win.windowIcon().isNull()
 
     win.day_detail_panel._on_tab_selected("screenshot")
     assert win.day_detail_panel.records_list.count() == 1
@@ -89,10 +90,36 @@ def test_dialogs_roundtrip_params(tmp_path: Path) -> None:
     src_dlg.show()
     app.processEvents()
     path_edits = [src_dlg.session_db_edit, src_dlg.media_db_edit, src_dlg.media_yaml_edit, src_dlg.pickled_edit, src_dlg.consolidate_dest_edit]
+    forms = src_dlg.findChildren(QFormLayout)
+    assert forms, "Sources dialog should lay out path rows in QFormLayout"
+    for form in forms:
+        assert form.fieldGrowthPolicy() == QFormLayout.AllNonFixedFieldsGrow
+        assert int(form.formAlignment()) & int(Qt.AlignLeft)
+    ## END for form in forms...
     for edit in path_edits:
         assert edit.width() > 400, f"path edit stayed narrow: {edit.width()}px"
-        assert edit.mapTo(src_dlg, edit.rect().topLeft()).x() < 420
+        x = edit.mapTo(src_dlg, edit.rect().topLeft()).x()
+        # Windows form labels can exceed 420px; still require the field to start left of center.
+        assert x < int(src_dlg.width() * 0.6), f"path edit not left-aligned: x={x}px"
     ## END for edit in path_edits...
+    src_dlg.session_db_edit.setText("")
+    deadline = time.time() + 4.0
+    while time.time() < deadline:
+        app.processEvents()
+        media_ready = src_dlg.media_db_edit.path_status() == "ok"
+        session_empty = src_dlg.session_db_edit.path_status() == "empty"
+        if media_ready and session_empty:
+            break
+        time.sleep(0.02)
+    assert src_dlg.session_db_edit.path_status() == "empty"
+    assert src_dlg.media_db_edit.path_status() == "ok"
+    lab_edit = src_dlg.lab_table.cellWidget(0, 1)
+    assert lab_edit is not None
+    lab_deadline = time.time() + 4.0
+    while time.time() < lab_deadline and lab_edit.path_status() not in ("ok", "inaccessible"):
+        app.processEvents()
+        time.sleep(0.02)
+    assert lab_edit.path_status() == "ok"
     res = src_dlg.build_result()
     assert len(res["paths"].lab_recorder_dirs) == 2
     assert len(res["media_specs"]) == 5

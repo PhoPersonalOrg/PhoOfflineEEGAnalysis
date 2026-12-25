@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Tuple
+
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor, QFont, QPalette
-from PyQt5.QtWidgets import QFormLayout
+from PyQt5.QtWidgets import QFormLayout, QPushButton, QWidget
 
 from phoofflineeeganalysis.offline_data_manager.media_modalities import MODALITY_CATEGORY_HEX, SESSION_STATUS_HEX
 
@@ -40,6 +42,11 @@ class DesignTokens:
         STATUS_ONLINE = "#2EA043"
         STATUS_WARNING = "#D29922"
         STATUS_DANGER = "#E5534B"
+
+        PATH_INVALID = "#7A1F1F"
+        PATH_OK = "#1F7A3A"
+        PATH_INVALID_TEXT = "#E8A0A0"
+        PATH_OK_TEXT = "#7DCEA0"
 
         CHIP_BG = "#2A3440"
         CHIP_BORDER = "#3E4C5C"
@@ -160,6 +167,35 @@ class DesignTokens:
 
 
     @classmethod
+    def path_status_colors(cls, status: str) -> Tuple[str, str]:
+        """Return ``(text_color, border_color)`` for a path-field status. Empty uses the default field colors."""
+        c = cls.Colors
+        key = str(status or "").strip().lower()
+        if key == "invalid":
+            return c.PATH_INVALID_TEXT, c.PATH_INVALID
+        if key == "inaccessible":
+            return c.STATUS_DANGER, c.STATUS_DANGER
+        if key == "creatable":
+            return c.STATUS_WARNING, c.STATUS_WARNING
+        if key == "ok":
+            return c.PATH_OK_TEXT, c.PATH_OK
+        return c.TEXT_PRIMARY, c.BORDER_SUBTLE
+
+
+    @classmethod
+    def path_line_edit_qss(cls, status: str) -> str:
+        """Widget stylesheet so a path field can override the app QLineEdit white-text rule."""
+        text, border = cls.path_status_colors(status)
+        c = cls.Colors
+        r = cls.Radii
+        return (
+            f"QLineEdit {{ background-color: {c.BG_INPUT}; color: {text}; "
+            f"border: 1px solid {border}; border-radius: {r.SM}px; padding: 4px 6px; }}"
+            f"QLineEdit:focus {{ border-color: {border if str(status or '').strip().lower() not in ('', 'empty') else c.BORDER_FOCUS}; }}"
+        )
+
+
+    @classmethod
     def calendar_selection_border_qcolor(cls) -> QColor:
         return QColor(cls.Colors.BORDER_FOCUS)
 
@@ -204,6 +240,33 @@ class DesignTokens:
     @classmethod
     def apply_dark_palette(cls, target) -> None:
         target.setPalette(cls.dark_palette())
+
+
+    @classmethod
+    def fit_push_button_to_label(cls, button: QPushButton) -> None:
+        """Keep a styled label fully visible. QSS padding is already in sizeHint, but crowded rows can still crush the button."""
+        if button is None:
+            return
+        button.ensurePolished()
+        needed = max(int(button.sizeHint().width()), int(button.minimumSizeHint().width()))
+        if needed <= 0:
+            return
+        is_fixed = button.minimumWidth() == button.maximumWidth() and button.maximumWidth() < 16777215
+        if is_fixed:
+            if button.maximumWidth() < needed:
+                button.setFixedWidth(needed)
+            return
+        button.setMinimumWidth(needed)
+
+
+    @classmethod
+    def fit_widget_buttons(cls, root: QWidget) -> None:
+        """Apply ``fit_push_button_to_label`` to every QPushButton under ``root``."""
+        if root is None:
+            return
+        for button in root.findChildren(QPushButton):
+            cls.fit_push_button_to_label(button)
+        ## END for button in root.findChildren(QPushButton)...
 
 
     @classmethod
@@ -277,6 +340,9 @@ class DesignTokens:
         }}
         QLabel, QCheckBox, QRadioButton, QGroupBox {{
             color: {c.TEXT_PRIMARY};
+        }}
+        QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled, QGroupBox:disabled {{
+            color: {c.TEXT_MUTED};
         }}
         QLabel#PanelTitle {{
             color: {c.TEXT_PRIMARY};

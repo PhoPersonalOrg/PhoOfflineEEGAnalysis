@@ -17,6 +17,8 @@ TIMING_SIDECAR_SUFFIX = ".timing.json"
 DEFAULT_MIN_AGE_S = 10.0
 
 _CAM_RE = re.compile(r"^CAM_(\d{4}-\d{2}-\d{2}T\d{6})$", re.IGNORECASE)
+_USB_EYECAM_RE = re.compile(r"^CAM_epocXEyeCamUSB_(\d{4}-\d{2}-\d{2}T\d{6})$", re.IGNORECASE)
+_EYETRACKVR_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\d{2})-(\d{2})-(\d{2})$", re.IGNORECASE)
 _DEBUT_RE = re.compile(r"^Debut_\d{4}-\d{2}-\d{2}T\d{6}", re.IGNORECASE)
 _ISO_STEM_PATTERNS = (
     (re.compile(r"(\d{4}-\d{2}-\d{2})[T_ -](\d{2})[-.](\d{2})[-.](\d{2})"), "%Y-%m-%d %H:%M:%S"),
@@ -49,15 +51,45 @@ def is_cam_filename(path: Path) -> bool:
     return _CAM_RE.match(path.stem) is not None
 
 
+def is_usb_eyecam_filename(path: Path) -> bool:
+    return _USB_EYECAM_RE.match(Path(path).stem) is not None
+
+
+def is_eyetrackvr_filename(path: Path) -> bool:
+    """True for EyeTrackVR stems ``YYYY-MM-DD HH-MM-SS`` (space, not underscore)."""
+    return _EYETRACKVR_RE.match(Path(path).stem) is not None
+
+
+def is_eye_recording_video(path: Path, width: Optional[int] = None, height: Optional[int] = None) -> bool:
+    """True for USB EyeCam clips and 176x176 EyeTrackVR IR crops, regardless of source folder."""
+    if is_usb_eyecam_filename(path):
+        return True
+    try:
+        w = int(width) if width is not None else 0
+        h = int(height) if height is not None else 0
+    except (TypeError, ValueError):
+        return False
+    return w == 176 and h == 176
+
+
+def is_cam_like_filename(path: Path) -> bool:
+    """True for continuous_video_recorder CAM stems, including USB EyeCam clips."""
+    return is_cam_filename(path) or is_usb_eyecam_filename(path)
+
+
 def is_debut_filename(path: Path) -> bool:
     return _DEBUT_RE.match(path.stem) is not None
 
 
 def format_hint_for_path(path: Path) -> str:
+    if is_usb_eyecam_filename(path):
+        return "epocx_eyecam"
     if is_cam_filename(path):
         return "cam"
     if is_debut_filename(path):
         return "debut"
+    if is_eyetrackvr_filename(path):
+        return "eyetrackvr"
     return "other"
 
 
@@ -133,7 +165,7 @@ def is_recording_complete(path: Path, *, min_age_s: float = DEFAULT_MIN_AGE_S, n
     if (clock - float(st.st_mtime)) < float(min_age_s):
         return False
 
-    if is_cam_filename(path):
+    if is_cam_like_filename(path):
         sidecar = sidecar_path_for(path)
         if sidecar.is_file():
             return sidecar_is_finalized(path)
@@ -283,6 +315,10 @@ __all__ = [
     "sidecar_path_for",
     "read_timing_sidecar",
     "is_cam_filename",
+    "is_usb_eyecam_filename",
+    "is_eyetrackvr_filename",
+    "is_eye_recording_video",
+    "is_cam_like_filename",
     "is_debut_filename",
     "format_hint_for_path",
     "sidecar_is_finalized",

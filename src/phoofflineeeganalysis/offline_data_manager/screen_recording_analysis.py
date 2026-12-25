@@ -1,7 +1,8 @@
-"""Run the PhoPyMNEHelper screen-recording computation graph over ``ScreenRecordings`` rows of the media catalog.
+"""Run the PhoPyMNEHelper screen-recording computation graph over ddagrab desktop ``ScreenRecordings`` rows.
 
 Files are grouped by local calendar day and monitor index (``_mon<N>`` in the filename, e.g. ddagrab's
-``2026-06-22_18-56-18_mon0.mkv``), and each group is one cached graph run.
+``2026-06-22_18-56-18_mon0.mkv``), and each group is one cached graph run. Older ShareX / H: / F: screen
+captures stay cataloged for playback but are excluded from analysis.
 
 Usage:
     from phoofflineeeganalysis.offline_data_manager.media_catalog import MediaCatalog
@@ -30,16 +31,28 @@ logger = logging.getLogger(__name__)
 
 SCREEN_RECORDINGS_CATEGORY = "ScreenRecordings"
 _MONITOR_RE = re.compile(r"_mon(\d+)", re.IGNORECASE)
+DDAGRAB_DESKTOP_FILENAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_mon\d+\.mkv$", re.IGNORECASE)
+
+
+def is_ddagrab_desktop_filename(name: Union[str, Path, None]) -> bool:
+    """True for continuous_video_recorder ddagrab desktop MKVs (``YYYY-MM-DD_HH-MM-SS_monN.mkv``)."""
+    if name is None:
+        return False
+    return bool(DDAGRAB_DESKTOP_FILENAME_RE.match(Path(str(name)).name))
 
 
 def screen_videos_df_from_catalog(catalog: MediaCatalog, days: Optional[Iterable[Union[str, date]]] = None, include_duplicates: bool = False) -> pd.DataFrame:
-    """Return catalog ``ScreenRecordings`` video rows with ``video_file_path``, UTC ``video_start_datetime``, ``video_duration``, ``local_day`` and ``monitor``."""
+    """Return catalog ddagrab ``ScreenRecordings`` rows with ``video_file_path``, UTC ``video_start_datetime``, ``video_duration``, ``local_day`` and ``monitor``."""
     df = catalog.load_videos_df(parse_datetimes=False)
+    empty_cols = ["video_file_path", "video_start_datetime", "video_duration", "local_day", "monitor"]
     if df.empty:
-        return pd.DataFrame(columns=["video_file_path", "video_start_datetime", "video_duration", "local_day", "monitor"])
+        return pd.DataFrame(columns=empty_cols)
     df = df[(df["category"].astype(str) == SCREEN_RECORDINGS_CATEGORY) & (df["media_kind"].astype(str) == "video")].copy()
     if not include_duplicates and "is_duplicate" in df.columns:
         df = df[~df["is_duplicate"].astype(bool)]
+    df = df[df["filename"].map(is_ddagrab_desktop_filename)].copy()
+    if df.empty:
+        return pd.DataFrame(columns=empty_cols)
     df["video_start_datetime"] = [localize_naive_filename_datetime(v) for v in df["start_datetime"]]
     df = df[df["video_start_datetime"].notna()].copy()
     df["video_file_path"] = df["video_path"].astype(str)
@@ -74,4 +87,4 @@ def run_screen_analyses(catalog: MediaCatalog, days: Optional[Iterable[Union[str
     return out
 
 
-__all__ = ["SCREEN_RECORDINGS_CATEGORY", "screen_videos_df_from_catalog", "run_screen_analyses"]
+__all__ = ["SCREEN_RECORDINGS_CATEGORY", "DDAGRAB_DESKTOP_FILENAME_RE", "is_ddagrab_desktop_filename", "screen_videos_df_from_catalog", "run_screen_analyses"]

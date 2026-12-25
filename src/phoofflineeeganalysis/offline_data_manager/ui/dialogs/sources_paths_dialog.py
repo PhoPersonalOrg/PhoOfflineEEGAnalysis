@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QEvent, Qt
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -35,6 +35,7 @@ from phoofflineeeganalysis.offline_data_manager.media_catalog import DEFAULT_CON
 from phoofflineeeganalysis.offline_data_manager.media_modalities import MEDIA_CATEGORIES
 from phoofflineeeganalysis.offline_data_manager.service import OfflineDataManagerService
 from phoofflineeeganalysis.offline_data_manager.ui.design_tokens import DesignTokens
+from phoofflineeeganalysis.offline_data_manager.ui.widgets.path_line_edit import PathLineEdit
 
 
 class SourcesPathsDialog(QDialog):
@@ -87,6 +88,7 @@ class SourcesPathsDialog(QDialog):
         self.btn_save.clicked.connect(self.accept)
         btn_row.addWidget(self.btn_save)
         outer.addLayout(btn_row)
+        DesignTokens.fit_widget_buttons(self)
 
 
     def _build_lab_section(self, source_rows: List[Dict[str, Any]]) -> QFrame:
@@ -117,6 +119,7 @@ class SourcesPathsDialog(QDialog):
         self.lab_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.lab_table.verticalHeader().setVisible(False)
         self.lab_table.setMinimumHeight(115)
+        self.lab_table.verticalHeader().setDefaultSectionSize(30)
         h_hdr = self.lab_table.horizontalHeader()
         h_hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         h_hdr.setSectionResizeMode(1, QHeaderView.Stretch)
@@ -134,15 +137,16 @@ class SourcesPathsDialog(QDialog):
     def _append_lab_row(self, path_str: str, *, exists: Optional[bool] = None, count: int = 0) -> None:
         r = self.lab_table.rowCount()
         self.lab_table.insertRow(r)
-        is_online = Path(path_str).is_dir() if exists is None else exists
-        badge = QLabel("Online" if is_online else "Missing", self.lab_table)
+        is_online = bool(exists) if exists is not None else False
+        badge = QLabel("Online" if is_online else ("Missing" if exists is not None else "…"), self.lab_table)
         badge.setAlignment(Qt.AlignCenter)
         badge.setStyleSheet(DesignTokens.health_badge_qss(is_online))
         self.lab_table.setCellWidget(r, 0, badge)
 
-        path_item = QTableWidgetItem(path_str)
-        path_item.setToolTip(path_str)
-        self.lab_table.setItem(r, 1, path_item)
+        path_edit = PathLineEdit(path_str, self.lab_table, expect_dir=True, allow_create=False, allow_empty=False)
+        path_edit.installEventFilter(self)
+        path_edit.pathStatusChanged.connect(lambda status, table=self.lab_table, edit=path_edit, missing="Missing": self._on_table_path_status(table, edit, status, missing_label=missing))
+        self.lab_table.setCellWidget(r, 1, path_edit)
 
         cnt_item = QTableWidgetItem(str(count))
         cnt_item.setFlags(cnt_item.flags() & ~Qt.ItemIsEditable)
@@ -198,6 +202,7 @@ class SourcesPathsDialog(QDialog):
         self.media_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.media_table.verticalHeader().setVisible(False)
         self.media_table.setMinimumHeight(180)
+        self.media_table.verticalHeader().setDefaultSectionSize(30)
         m_hdr = self.media_table.horizontalHeader()
         m_hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         m_hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -225,9 +230,9 @@ class SourcesPathsDialog(QDialog):
     def _append_media_row(self, *, category: str, path_str: str, recursive: bool = False, excludes: Optional[List[str]] = None, exists: Optional[bool] = None, count: int = 0) -> None:
         r = self.media_table.rowCount()
         self.media_table.insertRow(r)
-        is_online = Path(path_str).is_dir() if exists is None else exists
+        is_online = bool(exists) if exists is not None else False
 
-        badge = QLabel("Online" if is_online else "Offline", self.media_table)
+        badge = QLabel("Online" if is_online else ("Offline" if exists is not None else "…"), self.media_table)
         badge.setAlignment(Qt.AlignCenter)
         badge.setStyleSheet(DesignTokens.health_badge_qss(is_online))
         self.media_table.setCellWidget(r, 0, badge)
@@ -242,9 +247,10 @@ class SourcesPathsDialog(QDialog):
         combo.setCurrentText(category)
         self.media_table.setCellWidget(r, 1, combo)
 
-        p_item = QTableWidgetItem(path_str)
-        p_item.setToolTip(path_str)
-        self.media_table.setItem(r, 2, p_item)
+        path_edit = PathLineEdit(path_str, self.media_table, expect_dir=True, allow_create=False, allow_empty=False)
+        path_edit.installEventFilter(self)
+        path_edit.pathStatusChanged.connect(lambda status, table=self.media_table, edit=path_edit, missing="Offline": self._on_table_path_status(table, edit, status, missing_label=missing))
+        self.media_table.setCellWidget(r, 2, path_edit)
 
         chk_wrap = QWidget(self.media_table)
         chk_lay = QHBoxLayout(chk_wrap)
@@ -295,11 +301,11 @@ class SourcesPathsDialog(QDialog):
         DesignTokens.configure_form_layout(form)
         lay.addLayout(form)
 
-        self.session_db_edit = self._make_path_row(form, "Session catalog SQLite (optional):", self._base_paths.session_catalog_path, is_dir=False)
-        self.media_db_edit = self._make_path_row(form, "Media catalog SQLite:", self._base_paths.media_catalog_path, is_dir=False)
-        self.media_yaml_edit = self._make_path_row(form, "Media sources YAML:", self._base_paths.media_sources_yaml, is_dir=False)
-        self.pickled_edit = self._make_path_row(form, "Pickled / cache root:", self._base_paths.pickled_data_path, is_dir=True)
-        self.consolidate_dest_edit = self._make_path_row(form, "Consolidate destination root:", default_consolidate, is_dir=True)
+        self.session_db_edit = self._make_path_row(form, "Session catalog SQLite (optional):", self._base_paths.session_catalog_path, is_dir=False, allow_create=True, allow_empty=True)
+        self.media_db_edit = self._make_path_row(form, "Media catalog SQLite:", self._base_paths.media_catalog_path, is_dir=False, allow_create=True, allow_empty=False)
+        self.media_yaml_edit = self._make_path_row(form, "Media sources YAML:", self._base_paths.media_sources_yaml, is_dir=False, allow_create=True, allow_empty=False)
+        self.pickled_edit = self._make_path_row(form, "Pickled / cache root:", self._base_paths.pickled_data_path, is_dir=True, allow_create=True, allow_empty=False)
+        self.consolidate_dest_edit = self._make_path_row(form, "Consolidate destination root:", default_consolidate, is_dir=True, allow_create=True, allow_empty=False)
         return card
 
 
@@ -344,9 +350,9 @@ class SourcesPathsDialog(QDialog):
         return card
 
 
-    def _make_path_row(self, form: QFormLayout, label: str, initial: Optional[Path], is_dir: bool) -> QLineEdit:
+    def _make_path_row(self, form: QFormLayout, label: str, initial: Optional[Path], is_dir: bool, *, allow_create: bool, allow_empty: bool) -> PathLineEdit:
         row = QHBoxLayout()
-        edit = QLineEdit(initial.as_posix() if initial is not None else "", self)
+        edit = PathLineEdit(initial.as_posix() if initial is not None else "", self, expect_dir=is_dir, allow_create=allow_create, allow_empty=allow_empty)
         btn = QPushButton("Browse...", self)
         btn.clicked.connect(lambda: self._browse_into(edit, is_dir=is_dir))
         row.addWidget(edit, stretch=1)
@@ -364,12 +370,49 @@ class SourcesPathsDialog(QDialog):
             edit.setText(Path(chosen).as_posix())
 
 
+    def eventFilter(self, obj, event) -> bool:
+        if event is not None and event.type() == QEvent.FocusIn and isinstance(obj, PathLineEdit):
+            self._select_table_row_for_path_edit(obj)
+        return super().eventFilter(obj, event)
+
+
+    def _select_table_row_for_path_edit(self, edit: PathLineEdit) -> None:
+        for table, col in ((self.lab_table, 1), (self.media_table, 2)):
+            for row in range(table.rowCount()):
+                if table.cellWidget(row, col) is edit:
+                    table.selectRow(row)
+                    return
+            ## END for row in range(table.rowCount())...
+        ## END for table, col in ((self.lab_table, 1), (self.media_table, 2))...
+
+
+    def _on_table_path_status(self, table: QTableWidget, edit: PathLineEdit, status: str, *, missing_label: str) -> None:
+        for row in range(table.rowCount()):
+            col = 1 if table is self.lab_table else 2
+            if table.cellWidget(row, col) is edit:
+                badge = table.cellWidget(row, 0)
+                if isinstance(badge, QLabel):
+                    online = str(status) == "ok"
+                    badge.setText("Online" if online else missing_label)
+                    badge.setStyleSheet(DesignTokens.health_badge_qss(online))
+                return
+        ## END for row in range(table.rowCount())...
+
+
+    @staticmethod
+    def _table_path_text(table: QTableWidget, row: int, col: int) -> str:
+        widget = table.cellWidget(row, col)
+        if isinstance(widget, QLineEdit):
+            return widget.text().strip()
+        item = table.item(row, col)
+        return item.text().strip() if item is not None else ""
+
+
     def build_result(self) -> Dict[str, Any]:
         """Collect edited ``AppPaths``, ``media_specs``, and ``consolidate_dest``."""
         lab_dirs: List[Path] = []
         for r in range(self.lab_table.rowCount()):
-            item = self.lab_table.item(r, 1)
-            text = item.text().strip() if item is not None else ""
+            text = self._table_path_text(self.lab_table, r, 1)
             if text:
                 lab_dirs.append(Path(text))
         ## END for r in range(self.lab_table.rowCount())...
@@ -378,8 +421,7 @@ class SourcesPathsDialog(QDialog):
         for r in range(self.media_table.rowCount()):
             combo = self.media_table.cellWidget(r, 1)
             cat = combo.currentText().strip() if isinstance(combo, QComboBox) else "WebcamRecordings"
-            p_item = self.media_table.item(r, 2)
-            p_text = p_item.text().strip() if p_item is not None else ""
+            p_text = self._table_path_text(self.media_table, r, 2)
             if not p_text:
                 continue
             chk_wrap = self.media_table.cellWidget(r, 3)

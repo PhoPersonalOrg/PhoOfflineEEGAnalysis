@@ -94,6 +94,38 @@
 					"useVsCodeApi": true,
 					"command": "workbench.action.tasks.runTask",
 					"args": ["Transcripts DB"]
+				},
+				{
+					"name": "$(device-desktop) Screen Recording",
+					"tooltip": "run_batch_pipeline.py screen --days 7 (desktop ddagrab idle / window / activity / frustration)",
+					"color": "#FF6F00",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Screen Recording"]
+				},
+				{
+					"name": "$(server) Behavioral Servers",
+					"tooltip": "Start pho-behavioral-server (:8770) and pho-behavioral-mcp (:8765) if they are down",
+					"color": "#80CBC4",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Behavioral Servers"]
+				},
+				{
+					"name": "$(beaker) Behavioral Demo",
+					"tooltip": "Query the LAN data server and MCP for sessions, media, and analysis products",
+					"color": "#AED581",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Behavioral Server Demo"]
+				},
+				{
+					"name": "$(eye) Eye Video",
+					"tooltip": "run_batch_pipeline.py eye --days 7 (EyeTrackVR / USB EyeCam mEYE + ellipse pupillometry)",
+					"color": "#9C27B0",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Eye Video"]
 				}
 			]
 		}

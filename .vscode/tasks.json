@@ -108,6 +108,106 @@
 				"focus": true
 			},
 			"problemMatcher": []
+		},
+		{
+			"label": "Screen Recording",
+			"type": "process",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
+			"args": ["run_batch_pipeline.py", "screen", "--days", "7"],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "Windows Offline Timeline",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"${workspaceFolder:PhoOfflineEEGAnalysis}/../flutter_lsl_timeline/scripts/launch_windows_offline_timeline.ps1"
+			],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}/../flutter_lsl_timeline"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": [],
+			"isBackground": true
+		},
+		{
+			"label": "Behavioral Servers",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"${workspaceFolder:PhoOfflineEEGAnalysis}/scripts/launch_behavioral_servers.ps1"
+			],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "Behavioral Server Demo",
+			"type": "process",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
+			"args": ["scripts/demo_behavioral_servers.py"],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}",
+				"env": {
+					"PHO_BEHAVIORAL_SERVER_URL": "http://127.0.0.1:8770"
+				}
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "Eye Video",
+			"type": "process",
+			"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/bin/python",
+			"windows": {
+				"command": "${workspaceFolder:PhoOfflineEEGAnalysis}/.venv/Scripts/python.exe"
+			},
+			"args": ["run_batch_pipeline.py", "eye", "--days", "7"],
+			"options": {
+				"cwd": "${workspaceFolder:PhoOfflineEEGAnalysis}"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": true
+			},
+			"problemMatcher": []
 		}
 	]
 }

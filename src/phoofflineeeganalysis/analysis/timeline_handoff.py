@@ -65,6 +65,26 @@ def resolve_behavior_output_root() -> Optional[str]:
     return str(root.resolve()) if (root / "days").is_dir() else None
 
 
+def resolve_screen_output_root() -> Optional[str]:
+    """Desktop screen-recording results root forwarded to the timeline (None if no day outputs exist yet)."""
+    try:
+        from phoofflineeeganalysis.screen_recording.store import default_screen_output_root
+        root = Path(os.environ.get("PHO_SCREEN_OUTPUT_ROOT") or default_screen_output_root())
+    except Exception:
+        return None
+    return str(root.resolve()) if (root / "days").is_dir() else None
+
+
+def resolve_eye_output_root() -> Optional[str]:
+    """Eye-video pupillometry results root forwarded to the timeline (None if no day outputs exist yet)."""
+    try:
+        from phoofflineeeganalysis.eye_video.store import default_eye_output_root
+        root = Path(os.environ.get("PHO_EYE_OUTPUT_ROOT") or default_eye_output_root())
+    except Exception:
+        return None
+    return str(root.resolve()) if (root / "days").is_dir() else None
+
+
 def resolve_pyphotimeline_root() -> Path:
     env = os.environ.get("PYPHOTIMELINE_ROOT")
     if env:
@@ -327,7 +347,7 @@ def try_send_show_sessions(sessions: Sequence[Union[str, Path, Dict[str, Any]]],
 
     if not serialized:
         return False, False
-    payload = {"cmd": "show_sessions", "sessions": serialized, "mode": str(mode or "append").strip().lower(), "behavior_root": resolve_behavior_output_root(), "interaction_root": resolve_interaction_output_root()}
+    payload = {"cmd": "show_sessions", "sessions": serialized, "mode": str(mode or "append").strip().lower(), "behavior_root": resolve_behavior_output_root(), "interaction_root": resolve_interaction_output_root(), "screen_root": resolve_screen_output_root(), "eye_root": resolve_eye_output_root()}
     return _send_local_socket_payload(payload, server_name=server_name, timeout_ms=timeout_ms)
 
 
@@ -350,6 +370,8 @@ def try_send_show_session(xdf_path: Union[str, Path], start: Any = None, end: An
         "mode": str(mode or "append").strip().lower(),
         "behavior_root": resolve_behavior_output_root(),
         "interaction_root": resolve_interaction_output_root(),
+        "screen_root": resolve_screen_output_root(),
+        "eye_root": resolve_eye_output_root(),
     }
     return _send_local_socket_payload(payload, server_name=server_name, timeout_ms=timeout_ms)
 
@@ -413,6 +435,12 @@ def spawn_offline_timeline_sessions(sessions: Sequence[Union[str, Path, Dict[str
     interaction_root = resolve_interaction_output_root()
     if interaction_root:
         clean_env.setdefault("PHO_INTERACTION_OUTPUT_ROOT", interaction_root)
+    screen_root = resolve_screen_output_root()
+    if screen_root:
+        clean_env.setdefault("PHO_SCREEN_OUTPUT_ROOT", screen_root)
+    eye_root = resolve_eye_output_root()
+    if eye_root:
+        clean_env.setdefault("PHO_EYE_OUTPUT_ROOT", eye_root)
     _LAST_SPAWN_MONOTONIC = time.monotonic()
     log_path = _timeline_spawn_log_path()
     log_fh = open(log_path, "ab", buffering=0)

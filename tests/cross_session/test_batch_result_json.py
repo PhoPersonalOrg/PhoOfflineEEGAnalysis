@@ -13,6 +13,10 @@ if str(ROOT) not in sys.path:
 import run_batch_pipeline as pipeline
 
 
+def test_default_all_includes_modality_steps() -> None:
+    assert pipeline.DEFAULT_ALL_STEPS == ["discover", "media", "transcripts-db", "backfill", "compute", "binge", "behavior", "screen", "interaction", "eye", "run"]
+
+
 def test_result_json_flag_and_roundtrip(tmp_path: Path) -> None:
     dest = tmp_path / "nested" / "summary.json"
     args = pipeline.build_parser().parse_args(["status", "--start", "2026-12-01", "--end", "2026-12-02", "--result-json", str(dest)])

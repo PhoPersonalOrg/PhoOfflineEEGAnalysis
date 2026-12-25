@@ -192,6 +192,7 @@ class ComputationOptionsDialog(QDialog):
         btn_row.addWidget(self.btn_compute_now)
 
         root.addLayout(btn_row)
+        DesignTokens.fit_widget_buttons(self)
 
 
     def _on_save_only_clicked(self) -> None:

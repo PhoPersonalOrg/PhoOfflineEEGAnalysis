@@ -98,6 +98,7 @@ class JobLogPanel(QFrame):
         self._collapsed = bool(collapsed)
         self.job_log.setVisible(not self._collapsed)
         self.btn_toggle_collapse.setText(">  Job Log" if self._collapsed else "v  Job Log")
+        DesignTokens.fit_push_button_to_label(self.btn_toggle_collapse)
         if self._collapsed:
             self.setMaximumHeight(64)
         else:

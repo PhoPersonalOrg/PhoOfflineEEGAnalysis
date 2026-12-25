@@ -4,7 +4,7 @@ Self-contained multimodal offline data manager backend + native PyQt5 desktop UI
 
 ## Package Layout
 
-- `app_paths.py` — layered configuration (`config/offline_data_manager/paths.yaml` -> `paths.local.yaml` -> `PHO_*` env vars), backwards-compatible with legacy `config/offline_analysis_paths.yaml` and `video_*` keys.
+- `app_paths.py` — layered configuration (`config/offline_data_manager/paths.yaml` -> `paths.local.yaml` -> `PHO_*` env vars), backwards-compatible with legacy `config/offline_analysis_paths.yaml` and `video_*` keys. Media roots overlay gitignored `media_sources.local.yaml` on committed `media_sources.yaml`.
 - `media_modalities.py` — modality categories (`EyeRecordings`, `WebcamRecordings`, `ScreenRecordings`, `Screenshots`, `AudioRecordings`), file extension sets, stream-to-chip mapping (`EEG`, `Motion`, `CQ`, `Markers`), and color hex constants.
 - `media_catalog.py` — SQLite `MediaCatalog` (`VideoCatalog` alias) supporting video (`VideoMetadataParser`), screenshots, and audio discovery, duplicate clustering, category/kind calendar filtering, and consolidation.
 - `session_catalog.py` — SQLite `SessionCatalog` storing `.xdf` sessions, processing statuses (`discovered`, `computing`, `computed`, `exported`, `failed`), `source_root`, and `streams_json` stream chips.

@@ -1,3 +1,4 @@
+# Committed portable defaults. Machine-specific media roots belong in gitignored media_sources.local.yaml
 categories: {}
 consolidate:
-  dest_root: /Users/pho/TEMP/PhoBehaviorProject/RECORDINGS
+  dest_root: H:\PhoBehaviorProject\RECORDINGS

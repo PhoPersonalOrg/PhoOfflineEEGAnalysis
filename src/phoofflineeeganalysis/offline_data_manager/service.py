@@ -18,6 +18,7 @@ from phoofflineeeganalysis.offline_data_manager.media_catalog import (
     SourceSpec,
     load_source_specs,
     save_source_specs,
+    sources_yaml_available,
 )
 from phoofflineeeganalysis.offline_data_manager.media_modalities import (
     MEDIA_CATEGORIES,
@@ -152,7 +153,7 @@ class OfflineDataManagerService:
 
     def load_media_source_specs(self) -> Tuple[List[SourceSpec], Path]:
         """Return ``(specs, consolidate_dest_root)`` from the configured media sources YAML."""
-        if self.paths.media_sources_yaml.exists():
+        if sources_yaml_available(self.paths.media_sources_yaml):
             return load_source_specs(self.paths.media_sources_yaml)
         return [], DEFAULT_CONSOLIDATE_ROOT
 
@@ -248,7 +249,7 @@ class OfflineDataManagerService:
     def consolidate_media(self, dest_root: Optional[Union[str, Path]] = None, *, dry_run: bool = True, only_canonical: bool = True, progress: Optional[Callable[..., None]] = None) -> Dict[str, int]:
         """Copy canonical media files into ``{dest_root}/{category}/``."""
         resolved_dest: Optional[Path] = Path(dest_root) if dest_root is not None else None
-        if resolved_dest is None and self.paths.media_sources_yaml.exists():
+        if resolved_dest is None and sources_yaml_available(self.paths.media_sources_yaml):
             _specs, resolved_dest = load_source_specs(self.paths.media_sources_yaml)
         if progress is not None:
             progress(f"Consolidating canonical media -> {resolved_dest} (dry_run={dry_run})...")
@@ -603,6 +604,8 @@ class OfflineDataManagerService:
             m_mask = m_keys.isin(target_keys)
             behavior_by_path = self.behavior_status() if include_media_results else {}
             interaction_by_path = self.interaction_status() if include_media_results else {}
+            screen_by_path = self.screen_status() if include_media_results else {}
+            eye_by_path = self.eye_status() if include_media_results else {}
             for row in media_df.loc[m_mask].itertuples():
                 rec_dt = getattr(row, "recording_datetime", None)
                 if isinstance(rec_dt, pd.Timestamp):
@@ -630,6 +633,8 @@ class OfflineDataManagerService:
                         "consolidated_path": _clean_optional_str(getattr(row, "consolidated_path", None)),
                         "behavior_status": (behavior_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
                         "interaction_status": (interaction_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
+                        "screen_status": (screen_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
+                        "eye_status": (eye_by_path.get(resolved_key) or {}).get("status") if resolved_key else None,
                     }
                 )
             ## END for row in media_df.loc[m_mask].itertuples()...
@@ -752,6 +757,113 @@ class OfflineDataManagerService:
         store = InteractionStore(recipe_from_process_defaults(self.paths.process_defaults).get("output_root"))
         intervals, timeseries, events, manifest = store.load_day(day)
         return {"intervals": intervals, "timeseries": timeseries, "events": events, "manifest": manifest, "summary": manifest, "day_dir": store.day_dir(day)}
+
+
+    def screen_pipeline(self, **recipe_overrides: Any) -> Any:
+        """``ScreenRecordingPipeline`` wired to the media catalog and ``process_defaults['screen_recipe']``."""
+        from phoofflineeeganalysis.screen_recording.pipeline import ScreenRecordingPipeline
+        from phoofflineeeganalysis.screen_recording.recipe import recipe_from_process_defaults
+
+        return ScreenRecordingPipeline(recipe=recipe_from_process_defaults(self.paths.process_defaults, **recipe_overrides), catalog=self.media_catalog)
+
+
+    def compute_screen_videos(self, records_or_paths: Sequence[Union[Dict[str, Any], str, Path]], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Run desktop screen-recording analysis for the selected ddagrab MKV(s), grouped by local day."""
+        wanted: List[str] = []
+        for item in records_or_paths:
+            raw = (item.get("video_path") or item.get("path")) if isinstance(item, dict) else item
+            if raw:
+                wanted.append(str(Path(str(raw))))
+        ## END for item in records_or_paths...
+
+        if not wanted:
+            raise ValueError("No desktop videos selected")
+        return self.screen_pipeline(**recipe_overrides).run_paths(wanted, progress=progress, cancel_event=cancel_event, force=force)
+
+
+    def compute_screen_days(self, days: Sequence[Any], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Run desktop screen-recording analysis for whole local days of cataloged ddagrab MKVs."""
+        return self.screen_pipeline(**recipe_overrides).run_days(list(days), progress=progress, cancel_event=cancel_event, force=force)
+
+
+    def screen_status(self, video_paths: Optional[Sequence[Union[str, Path]]] = None) -> Dict[str, Dict[str, Any]]:
+        """``{resolved_video_path: {status, n_events, computed_at, error, ...}}`` from ``screen_results``."""
+        if not (self.paths.media_catalog_path.exists() or self._media_catalog is not None):
+            return {}
+        try:
+            df = self.media_catalog.load_screen_results_df(video_paths)
+        except Exception:
+            return {}
+        if df is None or df.empty:
+            return {}
+        return {str(r["video_path"]): {k: (None if (isinstance(v, float) and pd.isna(v)) else v) for k, v in r.items()} for r in df.to_dict(orient="records")}
+
+
+    def load_screen_day(self, day: Any) -> Dict[str, Any]:
+        """Stored desktop screen-recording detections for a local day."""
+        from phoofflineeeganalysis.screen_recording.recipe import recipe_from_process_defaults
+        from phoofflineeeganalysis.screen_recording.store import ScreenStore
+
+        store = ScreenStore(recipe_from_process_defaults(self.paths.process_defaults).get("output_root"))
+        intervals, timeseries, events, manifest = store.load_day(day)
+        return {"intervals": intervals, "timeseries": timeseries, "events": events, "manifest": manifest, "summary": manifest, "day_dir": store.day_dir(day)}
+
+
+    def eye_pipeline(self, **recipe_overrides: Any) -> Any:
+        """``EyeVideoPipeline`` wired to the media catalog and ``process_defaults['eye_recipe']``."""
+        from phoofflineeeganalysis.eye_video.pipeline import EyeVideoPipeline
+        from phoofflineeeganalysis.eye_video.recipe import recipe_from_process_defaults
+
+        return EyeVideoPipeline(recipe=recipe_from_process_defaults(self.paths.process_defaults, **recipe_overrides), catalog=self.media_catalog)
+
+
+    def compute_eye_videos(self, records_or_paths: Sequence[Union[Dict[str, Any], str, Path]], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, detectors_only: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Extract eye features for the selected EyeRecordings videos, then re-run detection for each local day they touch."""
+        wanted: List[str] = []
+        for item in records_or_paths:
+            raw = (item.get("video_path") or item.get("path")) if isinstance(item, dict) else item
+            if raw:
+                wanted.append(str(Path(str(raw)).resolve()))
+        ## END for item in records_or_paths...
+
+        if not wanted:
+            raise ValueError("No videos selected for eye compute")
+        pipe = self.eye_pipeline(**recipe_overrides)
+        rows = pipe.catalog_video_rows()
+        if rows.empty:
+            raise ValueError("No cataloged eye videos (check eye_recipe['categories'])")
+        rows = rows.loc[rows["video_path"].map(lambda p: str(Path(str(p)).resolve())).isin(set(wanted))]
+        if rows.empty:
+            raise ValueError(f"Selected videos are not cataloged in categories {pipe.recipe['categories']}")
+        return pipe.run_videos(rows, force=force, detectors_only=detectors_only, progress=progress, cancel_event=cancel_event)
+
+
+    def compute_eye_days(self, days: Sequence[Any], *, progress: Optional[Callable[..., None]] = None, cancel_event: Optional[threading.Event] = None, force: bool = False, detectors_only: bool = False, **recipe_overrides: Any) -> Dict[str, Any]:
+        """Compute eye features (missing only, unless *force*) + detections for whole local days."""
+        return self.eye_pipeline(**recipe_overrides).run_days(list(days), force=force, detectors_only=detectors_only, progress=progress, cancel_event=cancel_event)
+
+
+    def eye_status(self, video_paths: Optional[Sequence[Union[str, Path]]] = None) -> Dict[str, Dict[str, Any]]:
+        """``{resolved_video_path: {status, n_frames, computed_at, error, ...}}`` from the ``eye_results`` table."""
+        if not (self.paths.media_catalog_path.exists() or self._media_catalog is not None):
+            return {}
+        try:
+            df = self.media_catalog.load_eye_results_df(video_paths)
+        except Exception:
+            return {}
+        if df is None or df.empty:
+            return {}
+        return {str(r["video_path"]): {k: (None if (isinstance(v, float) and pd.isna(v)) else v) for k, v in r.items()} for r in df.to_dict(orient="records")}
+
+
+    def load_eye_day(self, day: Any) -> Dict[str, Any]:
+        """Stored eye detections for a local day: ``intervals`` / ``timeseries`` DataFrames + ``manifest`` / ``summary``."""
+        from phoofflineeeganalysis.eye_video.recipe import recipe_from_process_defaults
+        from phoofflineeeganalysis.eye_video.store import EyeStore
+
+        store = EyeStore(recipe_from_process_defaults(self.paths.process_defaults).get("output_root"))
+        intervals, timeseries, manifest = store.load_day(day)
+        return {"intervals": intervals, "timeseries": timeseries, "manifest": manifest, "summary": manifest.get("summary", {}), "day_dir": store.day_dir(day)}
 
 
     def binge_calendar_dataframe(self) -> pd.DataFrame:

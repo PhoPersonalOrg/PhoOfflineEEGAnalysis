@@ -30,6 +30,7 @@ from phoofflineeeganalysis.offline_data_manager.video_ingest_helpers import (
     exclusive_open_succeeds,
     format_hint_for_path,
     is_recording_complete,
+    is_eye_recording_video,
     localize_naive_filename_datetime,
     parse_media_timestamp,
     probe_image_dimensions,
@@ -119,6 +120,49 @@ CREATE TABLE IF NOT EXISTS interaction_days (
     computed_at TEXT,
     error TEXT
 );
+
+CREATE TABLE IF NOT EXISTS screen_results (
+    video_path TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    n_events INTEGER,
+    computed_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS screen_days (
+    day TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    n_videos INTEGER,
+    n_intervals INTEGER,
+    summary_json TEXT,
+    detectors_json TEXT,
+    day_dir TEXT,
+    computed_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eye_results (
+    video_path TEXT PRIMARY KEY,
+    feature_key TEXT,
+    status TEXT NOT NULL,
+    extractors_json TEXT,
+    n_frames INTEGER,
+    feature_dir TEXT,
+    computed_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eye_days (
+    day TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    n_videos INTEGER,
+    n_intervals INTEGER,
+    summary_json TEXT,
+    detectors_json TEXT,
+    day_dir TEXT,
+    computed_at TEXT,
+    error TEXT
+);
 """
 
 
@@ -183,6 +227,20 @@ def default_sources_yaml_path(project_root: Optional[Path] = None) -> Path:
     ## END for candidate in candidates...
 
     return candidates[0]
+
+
+def local_sources_yaml_path(sources_yaml: Union[str, Path]) -> Path:
+    """Return the gitignored machine-local sibling of *sources_yaml* (``*.local.yaml``)."""
+    path = Path(sources_yaml)
+    if path.name.endswith(".local.yaml"):
+        return path
+    return path.with_name(f"{path.stem}.local.yaml")
+
+
+def sources_yaml_available(sources_yaml: Union[str, Path]) -> bool:
+    """True when the committed sources YAML or its machine-local overlay exists."""
+    path = Path(sources_yaml)
+    return path.exists() or local_sources_yaml_path(path).exists()
 
 
 def _parse_scalar(raw: str) -> Any:
@@ -299,11 +357,12 @@ def _quote_yaml_str(val: str) -> str:
 
 
 def save_source_specs(specs: Sequence[SourceSpec], *, dest_root: Optional[Union[str, Path]] = None, sources_yaml: Optional[Union[str, Path]] = None) -> Path:
-    """Serialize *specs* and *dest_root* into a ``media_sources.yaml``-shaped YAML file."""
-    target = Path(sources_yaml) if sources_yaml is not None else default_sources_yaml_path()
-    if dest_root is None and target.exists():
+    """Serialize *specs* and *dest_root* into the machine-local ``*.local.yaml`` overlay."""
+    base_target = Path(sources_yaml) if sources_yaml is not None else default_sources_yaml_path()
+    target = local_sources_yaml_path(base_target)
+    if dest_root is None and sources_yaml_available(base_target):
         try:
-            _existing, existing_dest = load_source_specs(target)
+            _existing, existing_dest = load_source_specs(base_target)
             dest_root = existing_dest
         except Exception:
             dest_root = DEFAULT_CONSOLIDATE_ROOT
@@ -365,9 +424,19 @@ def save_source_specs(specs: Sequence[SourceSpec], *, dest_root: Optional[Union[
 
 
 def load_source_specs(sources_yaml: Optional[Union[str, Path]] = None) -> Tuple[List[SourceSpec], Path]:
-    """Load SourceSpec list and consolidate dest_root from YAML."""
+    """Load SourceSpec list and consolidate dest_root from YAML, overlaying sibling ``*.local.yaml`` when present."""
     path = Path(sources_yaml) if sources_yaml is not None else default_sources_yaml_path()
-    data = _load_yaml(path)
+    data = _load_yaml(path) if path.exists() else {}
+    local_path = local_sources_yaml_path(path)
+    if local_path.exists() and local_path.resolve() != path.resolve():
+        local_data = _load_yaml(local_path)
+        local_categories = local_data.get("categories")
+        if local_categories:
+            data["categories"] = local_categories
+        local_dest = (local_data.get("consolidate") or {}).get("dest_root")
+        if local_dest:
+            data.setdefault("consolidate", {})
+            data["consolidate"]["dest_root"] = local_dest
     categories = data.get("categories") or {}
     specs: List[SourceSpec] = []
     for category, entries in categories.items():
@@ -663,9 +732,10 @@ class MediaCatalog:
                     height_i = int(height) if height is not None and pd.notna(height) else None
                     size_i = int(file_size) if file_size is not None and pd.notna(file_size) else None
 
+                    category = "EyeRecordings" if is_eye_recording_video(path, width=width_i, height=height_i) else spec.category
                     self.upsert_video(
                         video_path=path,
-                        category=spec.category,
+                        category=category,
                         media_kind="video",
                         source_root=root,
                         start_datetime=start_dt if isinstance(start_dt, datetime) else None,
@@ -778,6 +848,7 @@ class MediaCatalog:
             ## END for path in _iter_non_video_files(...)...
         ## END for spec in specs...
 
+        recategorized = self.recategorize_eye_recordings()
         return {
             "sources": len(specs),
             "found": found,
@@ -788,7 +859,34 @@ class MediaCatalog:
             "upserted_screenshot": by_kind.get("screenshot", 0),
             "upserted_audio": by_kind.get("audio", 0),
             "upserted_events": by_kind.get("events", 0),
+            "recategorized_eye_recordings": recategorized,
         }
+
+
+    def recategorize_eye_recordings(self) -> int:
+        """Retag USB EyeCam clips and 176x176 EyeTrackVR IR crops as ``EyeRecordings``."""
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    """
+                    UPDATE videos
+                    SET category = 'EyeRecordings', updated_at = ?
+                    WHERE category != 'EyeRecordings'
+                      AND (
+                        filename LIKE 'CAM_epocXEyeCamUSB_%'
+                        OR stem LIKE 'CAM_epocXEyeCamUSB_%'
+                        OR (width = 176 AND height = 176)
+                      )
+                    """,
+                    (_utc_now_iso(),),
+                )
+                conn.commit()
+                return int(cur.rowcount or 0)
+
+
+    def recategorize_usb_eyecam(self) -> int:
+        """Backward-compatible alias for ``recategorize_eye_recordings``."""
+        return self.recategorize_eye_recordings()
 
 
     def load_videos_df(self, parse_datetimes: bool = True, localize_naive: bool = False) -> pd.DataFrame:
@@ -1050,6 +1148,105 @@ class MediaCatalog:
                 return pd.read_sql_query("SELECT * FROM interaction_days ORDER BY day DESC", conn)
 
 
+    def upsert_screen_result(self, *, video_path: Union[str, Path], status: str, n_events: Optional[int] = None, error: Optional[str] = None) -> None:
+        """Record per-video desktop screen-recording analysis status (``computed`` / ``failed``)."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO screen_results (video_path, status, n_events, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(video_path) DO UPDATE SET
+                        status = excluded.status, n_events = excluded.n_events, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(Path(video_path).resolve()), status, n_events, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_screen_results_df(self, video_paths: Optional[Sequence[Union[str, Path]]] = None) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                df = pd.read_sql_query("SELECT * FROM screen_results", conn)
+        if video_paths is not None and not df.empty:
+            wanted = {str(Path(p).resolve()) for p in video_paths}
+            df = df.loc[df["video_path"].isin(wanted)].copy()
+        return df
+
+
+    def upsert_screen_day(self, *, day: str, status: str, n_videos: Optional[int] = None, n_intervals: Optional[int] = None, summary_json: Optional[str] = None, detectors_json: Optional[str] = None, day_dir: Optional[Union[str, Path]] = None, error: Optional[str] = None) -> None:
+        """Record per-local-day desktop screen-recording detection status."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO screen_days (day, status, n_videos, n_intervals, summary_json, detectors_json, day_dir, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(day) DO UPDATE SET
+                        status = excluded.status, n_videos = excluded.n_videos, n_intervals = excluded.n_intervals, summary_json = excluded.summary_json,
+                        detectors_json = excluded.detectors_json, day_dir = excluded.day_dir, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(day), status, n_videos, n_intervals, summary_json, detectors_json, str(day_dir) if day_dir is not None else None, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_screen_days_df(self) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                return pd.read_sql_query("SELECT * FROM screen_days ORDER BY day DESC", conn)
+
+
+    def upsert_eye_result(self, *, video_path: Union[str, Path], status: str, feature_key: Optional[str] = None, extractors_json: Optional[str] = None, n_frames: Optional[int] = None, feature_dir: Optional[Union[str, Path]] = None, error: Optional[str] = None) -> None:
+        """Record per-video eye-tracking / pupillometry feature extraction status."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO eye_results (video_path, feature_key, status, extractors_json, n_frames, feature_dir, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(video_path) DO UPDATE SET
+                        feature_key = excluded.feature_key, status = excluded.status, extractors_json = excluded.extractors_json,
+                        n_frames = excluded.n_frames, feature_dir = excluded.feature_dir, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(Path(video_path).resolve()), feature_key, status, extractors_json, n_frames, str(feature_dir) if feature_dir is not None else None, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_eye_results_df(self, video_paths: Optional[Sequence[Union[str, Path]]] = None) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                df = pd.read_sql_query("SELECT * FROM eye_results", conn)
+        if video_paths is not None and not df.empty:
+            wanted = {str(Path(p).resolve()) for p in video_paths}
+            df = df.loc[df["video_path"].isin(wanted)].copy()
+        return df
+
+
+    def upsert_eye_day(self, *, day: str, status: str, n_videos: Optional[int] = None, n_intervals: Optional[int] = None, summary_json: Optional[str] = None, detectors_json: Optional[str] = None, day_dir: Optional[Union[str, Path]] = None, error: Optional[str] = None) -> None:
+        """Record per-local-day eye detection status."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO eye_days (day, status, n_videos, n_intervals, summary_json, detectors_json, day_dir, computed_at, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(day) DO UPDATE SET
+                        status = excluded.status, n_videos = excluded.n_videos, n_intervals = excluded.n_intervals, summary_json = excluded.summary_json,
+                        detectors_json = excluded.detectors_json, day_dir = excluded.day_dir, computed_at = excluded.computed_at, error = excluded.error
+                    """,
+                    (str(day), status, n_videos, n_intervals, summary_json, detectors_json, str(day_dir) if day_dir is not None else None, _utc_now_iso(), error),
+                )
+                conn.commit()
+
+
+    def load_eye_days_df(self) -> pd.DataFrame:
+        with self._lock:
+            with self._connect() as conn:
+                return pd.read_sql_query("SELECT * FROM eye_days ORDER BY day DESC", conn)
+
+
     def recompute_duplicates(self, duration_tol_sec: float = DEFAULT_DURATION_TOL_SEC) -> Dict[str, int]:
         """Assign duplicate groups: stem+duration for video/timed media, category+stem+size for untimed screenshots/audio."""
         df = self.load_videos_df()
@@ -1280,6 +1477,8 @@ __all__ = [
     "default_media_catalog_path",
     "default_video_catalog_path",
     "default_sources_yaml_path",
+    "local_sources_yaml_path",
+    "sources_yaml_available",
     "load_source_specs",
     "save_source_specs",
 ]

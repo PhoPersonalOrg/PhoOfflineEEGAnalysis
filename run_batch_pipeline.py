@@ -8,9 +8,9 @@ Usage (PowerShell, from the repo root):
     uv run --frozen python run_batch_pipeline.py run --days 120 --analysis weekday_linear_trend
     uv run --frozen python run_batch_pipeline.py transcripts-db --transcript-db "$env:OneDrive\\Transcripts\\transcripts.sqlite"
     uv run --frozen python run_batch_pipeline.py all --days 120
-    uv run --frozen python run_batch_pipeline.py all --days 120 --also transcribe,transcripts-lsl,behavior,screen --transcribe-format REC_continuous_video_recorder --transcript-recordings-dir "M:\\ScreenRecordings\\EyeTrackerVR_Recordings"
+    uv run --frozen python run_batch_pipeline.py all --days 120 --also transcribe,transcripts-lsl --transcribe-format REC_continuous_video_recorder --transcript-recordings-dir "M:\\ScreenRecordings\\EyeTrackerVR_Recordings"
 
-Steps (in ``all`` order): discover, media, transcribe*, transcripts-lsl*, transcripts-db, backfill, compute, binge, behavior*, screen*, interaction*, run   (* = opt-in via --also)
+Steps (in ``all`` order): discover, media, transcribe*, transcripts-lsl*, transcripts-db, backfill, compute, binge, behavior, screen, interaction, eye, run   (* = opt-in via --also)
 """
 
 from __future__ import annotations
@@ -42,8 +42,8 @@ from phoofflineeeganalysis.offline_data_manager.session_catalog import SessionCa
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_WHISPER_REPO = REPO_ROOT.parent / "whisper-timestamped"
-ALL_STEPS = ["discover", "media", "transcribe", "transcripts-lsl", "transcripts-db", "backfill", "compute", "binge", "behavior", "screen", "interaction", "run"]
-DEFAULT_ALL_STEPS = ["discover", "media", "transcripts-db", "backfill", "compute", "binge", "run"]
+ALL_STEPS = ["discover", "media", "transcribe", "transcripts-lsl", "transcripts-db", "backfill", "compute", "binge", "behavior", "screen", "interaction", "eye", "run"]
+DEFAULT_ALL_STEPS = ["discover", "media", "transcripts-db", "backfill", "compute", "binge", "behavior", "screen", "interaction", "eye", "run"]
 MATCH_TOLERANCE_S = 120.0
 # Outputs the summary row + NPZ read. Already-complete sessions skip the graph and yield an empty result, so these are
 # forced into the run list (served from the disk node cache when present, so this is cheap).
@@ -473,21 +473,31 @@ def step_interaction(runner: CohortRunner, args: argparse.Namespace) -> Dict[str
 	return {"n_days": len(res or {}), "artifacts": artifacts}
 
 
-def step_screen(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
-	from phoofflineeeganalysis.offline_data_manager.screen_recording_analysis import run_screen_analyses
-
+def step_eye(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
 	start_local, end_local = resolve_window(args)
-	out = run_screen_analyses(runner.service.media_catalog, days=window_days(start_local, end_local), use_cache=not bool(args.force))
-	cache_root = Path(runner.service.media_catalog.db_path).parent / "screen_recording_cache"
+	res = runner.service.compute_eye_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
+	days = res.get("days", {}) if isinstance(res, dict) else {}
 	artifacts: List[Dict[str, Any]] = []
-	for (a_day, a_monitor) in sorted(out.keys()):
-		results = out[(a_day, a_monitor)]
-		nodes = sorted(str(k) for k in results.keys()) if isinstance(results, dict) else []
-		print(f"  {a_day} monitor={a_monitor}: outputs={nodes}")
-		artifacts.append(artifact_record("screen", "screen_recording", f"{a_day}|mon{int(a_monitor)}", "cache", cache_root, {"nodes": nodes, "monitor": int(a_monitor)}))
-	## END for (a_day, a_monitor) in sorted(out.keys())...
+	for day, r in days.items():
+		print(f"  {day}: status={r.status} videos={r.n_videos} intervals={len(r.intervals)}")
+		manifest = Path(r.day_dir).joinpath("manifest.json") if getattr(r, "day_dir", None) else ""
+		artifacts.append(artifact_record("eye", "eye_video", str(day), "manifest", manifest, {"status": r.status, "n_videos": int(r.n_videos), "n_intervals": int(len(r.intervals))}))
+	## END for day, r in days.items()...
 
-	return {"n_groups": len(out), "cache_root": cache_root.as_posix(), "artifacts": artifacts}
+	return {"n_days": len(days), "artifacts": artifacts}
+
+
+def step_screen(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
+	start_local, end_local = resolve_window(args)
+	res = runner.service.compute_screen_days(window_days(start_local, end_local), progress=_progress, force=bool(args.force))
+	artifacts: List[Dict[str, Any]] = []
+	for day, r in (res or {}).items():
+		print(f"  {day}: status={r.status} videos={r.n_videos} intervals={len(r.intervals)}")
+		manifest = Path(r.day_dir).joinpath("manifest.json") if getattr(r, "day_dir", None) else ""
+		artifacts.append(artifact_record("screen", "screen_recording", str(day), "manifest", manifest, {"status": r.status, "n_videos": int(r.n_videos), "n_events": int(r.n_events), "n_intervals": int(len(r.intervals))}))
+	## END for day, r in (res or {}).items()...
+
+	return {"n_days": len(res or {}), "artifacts": artifacts}
 
 
 def step_run(runner: CohortRunner, args: argparse.Namespace) -> Dict[str, Any]:
@@ -529,6 +539,7 @@ STEP_FUNCS: Dict[str, Callable[[CohortRunner, argparse.Namespace], Dict[str, Any
 	"behavior": step_behavior,
 	"screen": step_screen,
 	"interaction": step_interaction,
+	"eye": step_eye,
 	"run": step_run,
 }
 
@@ -545,7 +556,7 @@ def build_parser() -> argparse.ArgumentParser:
 	win.add_argument("--end", default=None, help="Last local day YYYY-MM-DD (default today)")
 	win.add_argument("--timezone", default=DEFAULT_TIMEZONE, help="IANA timezone for local dates")
 	win.add_argument("--outputs-root", default=None, help="Analysis outputs root (default: main_analyze_run.outputs_root_folder)")
-	win.add_argument("--force", action="store_true", help="Recompute/re-ingest even when cached (backfill, media, behavior, screen, transcripts export)")
+	win.add_argument("--force", action="store_true", help="Recompute/re-ingest even when cached (backfill, media, behavior, screen, interaction, eye, transcripts export)")
 	comp = common.add_argument_group("eeg compute")
 	comp.add_argument("--min-size-mb", type=float, default=2.0, help="Skip XDFs smaller than this (default 2 MB)")
 	comp.add_argument("--limit", type=int, default=None, help="Compute at most N sessions (newest first)")
@@ -582,7 +593,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 	p_all = sub.add_parser("all", parents=[common], help=f"Run steps in order (default: {','.join(DEFAULT_ALL_STEPS)})")
 	p_all.add_argument("--steps", default=",".join(DEFAULT_ALL_STEPS), help="Comma-separated steps to run")
-	p_all.add_argument("--also", default="", help=f"Extra steps to add (e.g. transcribe,transcripts-lsl,behavior,screen)")
+	p_all.add_argument("--also", default="", help="Extra steps to add (e.g. transcribe,transcripts-lsl)")
 	p_all.add_argument("--skip", default="", help="Steps to remove")
 	p_all.add_argument("--stop-on-error", action="store_true", help="Abort the chain at the first failing step")
 	p_cc = sub.add_parser("clear-cache", parents=[common], help="Delete cached cohort results (forces recompute of analyses)")

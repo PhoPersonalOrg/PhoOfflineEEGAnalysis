@@ -145,13 +145,38 @@
 					"useVsCodeApi": true,
 					"command": "workbench.action.tasks.runTask",
 					"args": ["Transcripts DB"]
+				},
+				{
+					"name": "$(server) Behavioral Servers",
+					"tooltip": "Start pho-behavioral-server (:8770) and pho-behavioral-mcp (:8765) if they are down",
+					"color": "#80CBC4",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Behavioral Servers"]
+				},
+				{
+					"name": "$(beaker) Behavioral Demo",
+					"tooltip": "Query the LAN data server and MCP for sessions, media, and analysis products",
+					"color": "#AED581",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Behavioral Server Demo"]
+				},
+				{
+					"name": "$(window) Flutter Timeline",
+					"tooltip": "Start pho-behavioral-server and launch flutter_lsl_timeline on Windows with LAN history tiles",
+					"color": "#4FC3F7",
+					"useVsCodeApi": true,
+					"command": "workbench.action.tasks.runTask",
+					"args": ["Windows Offline Timeline"]
 				}
 			]
 		}
 	},
 	"extensions": {
 		"recommendations": [
-			"fabervi.cursor-sync"
+			"fabervi.cursor-sync",
+			"jkearins.action-buttons-ext"
 		]
 	}
 }
